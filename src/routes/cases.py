@@ -19,7 +19,7 @@ from src.models.cases import (
     DecisionResponse,
     ReservationOption,
 )
-from src.routes.dependencies import CurrentUser
+from src.routes.dependencies import CurrentUser, OperatorUser
 from src.stores.database.session import get_session
 from src.temporal.client import get_temporal_client
 
@@ -80,6 +80,7 @@ async def create_case(
 @cases_router.get("/cases", response_model=list[CaseSummary])
 def list_cases(
     ctl: ControllerDep,
+    actor: CurrentUser,
     status_filter: Annotated[str | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[dict[str, Any]]:
@@ -87,24 +88,24 @@ def list_cases(
 
 
 @cases_router.get("/reservations", response_model=list[ReservationOption])
-def list_reservations(ctl: ControllerDep) -> list[dict[str, Any]]:
+def list_reservations(ctl: ControllerDep, actor: CurrentUser) -> list[dict[str, Any]]:
     """Seeded reservations, so the dashboard can file a message against one."""
     return ctl.list_reservations()
 
 
 @cases_router.get("/cases/{case_id}", response_model=CaseDetail)
-def get_case(case_id: str, ctl: ControllerDep) -> dict[str, Any]:
+def get_case(case_id: str, ctl: ControllerDep, actor: CurrentUser) -> dict[str, Any]:
     return ctl.get_case(case_id)
 
 
 @cases_router.get("/cases/{case_id}/trace", response_model=list[AgentRunTrace])
-def get_trace(case_id: str, ctl: ControllerDep) -> list[dict[str, Any]]:
+def get_trace(case_id: str, ctl: ControllerDep, actor: CurrentUser) -> list[dict[str, Any]]:
     return ctl.get_trace(case_id)
 
 
 @cases_router.post("/cases/{case_id}/decision", response_model=DecisionResponse)
 async def decide(
-    case_id: str, body: DecisionRequest, ctl: ControllerDep, actor: CurrentUser
+    case_id: str, body: DecisionRequest, ctl: ControllerDep, actor: OperatorUser
 ) -> DecisionResponse:
     """Approve, edit or reject an escalated response. Approving (or editing)
     also triggers the simulated send inside the workflow — nothing is ever

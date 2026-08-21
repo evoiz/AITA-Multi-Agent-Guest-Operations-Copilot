@@ -51,11 +51,28 @@ class Settings(BaseSettings):
     provider yields a clean Temporal retry rather than a killed activity."""
 
     # --------------------------------------------------------------- identity
+    jwt_secret: SecretStr | None = None
+    """HS256 signing key. When unset, a random key is generated per process
+    rather than falling back to a shared default — safe by default, at the cost
+    of tokens not surviving a restart or spanning replicas."""
+
+    jwt_expiry_minutes: int = Field(default=480, gt=0, le=10080)
+    """Session length. Eight hours: one shift."""
+
+    admin_email: str = "admin@aurorastays.example"
+    admin_password: SecretStr | None = None
+    """The bootstrap administrator, applied by `python -m scripts.seed`. With
+    no password the account exists but cannot sign in, and the seed says so."""
+
+    demo_user_password: SecretStr | None = None
+    """Optional shared password for the seeded operator and viewer accounts, so
+    role enforcement can be demonstrated. Seed data only — never a real
+    account."""
+
     admin_api_key: SecretStr | None = None
-    """Optional shared secret for the /api/admin routes, on top of the role
-    check. Empty by default so the local demo needs no setup; set it for any
-    deployment reachable by anyone but you. It is a stopgap until Supabase Auth
-    replaces the identity header — see src/routes/dependencies.py."""
+    """Optional second factor on the /api/admin routes, on top of the admin
+    role: when set, those requests must also carry a matching X-Admin-Key.
+    Empty by default so the local demo needs no setup."""
 
     # --------------------------------------------------------------- temporal
     temporal_address: str = "localhost:7233"

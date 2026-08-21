@@ -161,6 +161,9 @@ class UserCreate(_Strict):
     email: str = Field(min_length=5, max_length=255)
     display_name: str = Field(default="", max_length=255)
     role: UserRole = UserRole.VIEWER
+    password: str | None = Field(default=None, min_length=8, max_length=256)
+    """Optional: an operator can be provisioned first and given a password
+    later through `PUT /api/admin/users/{id}/password`."""
     id: str | None = Field(default=None, pattern=SLUG)
 
     @field_validator("email")
@@ -186,4 +189,7 @@ class UserOut(BaseModel):
     display_name: str
     role: str
     is_active: bool
+    has_password: bool
+    """Whether this account can sign in. The hash itself never leaves the
+    repository."""
     created_at: str | None

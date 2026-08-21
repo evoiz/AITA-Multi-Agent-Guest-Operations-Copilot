@@ -11,9 +11,11 @@ const date = (value: string | null) =>
 
 export function CaseDetailView({
   caseId,
+  canDecide,
   onChanged,
 }: {
   caseId: string
+  canDecide: boolean
   onChanged: () => void
 }) {
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -139,7 +141,7 @@ export function CaseDetailView({
         )}
       </section>
 
-      <DecisionPanel detail={detail} onDecided={reload} />
+      <DecisionPanel detail={detail} canDecide={canDecide} onDecided={reload} />
       <TracePanel caseId={caseId} refreshKey={refreshKey} />
     </div>
   )

@@ -22,5 +22,11 @@ psycopg[binary]>=3.2,<4.0
 google-adk>=1.18,<2.0
 litellm>=1.70
 
+# ---- auth ------------------------------------------------------------------
+# Pinned explicitly rather than relied on transitively: authentication must not
+# break because another package changed its own dependency.
+PyJWT>=2.9,<3.0
+bcrypt>=4.1,<5.0
+
 # ---- workflow --------------------------------------------------------------
 temporalio>=1.18,<2.0

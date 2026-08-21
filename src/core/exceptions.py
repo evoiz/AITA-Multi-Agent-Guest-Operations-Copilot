@@ -80,6 +80,19 @@ class PermissionDeniedError(ApplicationError):
     signal = ResponseSignal.PERMISSION_DENIED
 
 
+class InvalidCredentialsError(ApplicationError):
+    """Wrong email or wrong password — deliberately not distinguished, so a
+    caller cannot use the API to discover which accounts exist."""
+
+    signal = ResponseSignal.INVALID_CREDENTIALS
+
+
+class TokenInvalidError(ApplicationError):
+    """The access token is expired, tampered with, or otherwise unusable."""
+
+    signal = ResponseSignal.TOKEN_INVALID
+
+
 # ------------------------------------------------------------------- agents
 
 

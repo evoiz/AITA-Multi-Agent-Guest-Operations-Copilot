@@ -14,6 +14,7 @@ import {
   listProperties,
   listUsers,
   updatePolicy,
+  setUserPassword,
   updateUser,
   type Company,
   type Operator,
@@ -26,9 +27,9 @@ import {
 /**
  * Onboarding: the reference data the agents treat as ground truth.
  *
- * Everything here needs the admin role, so the whole panel renders a single
- * explanation when the acting identity cannot use it rather than a screenful
- * of failures.
+ * Everything here needs the admin role. The tab is hidden for anyone else, so
+ * reaching this panel without rights means a role changed mid-session — which
+ * is why it renders one explanation rather than a screenful of failures.
  */
 
 const date = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '—')
@@ -53,9 +54,9 @@ export function AdminPanel({ onDataChanged }: { onDataChanged: () => void }) {
         setDenied(
           e instanceof ApiError
             ? e.status === 401
-              ? 'Pick an identity above — reference data always names the person changing it.'
+              ? 'Your session ended. Sign in again to continue.'
               : e.status === 403
-                ? 'This identity is not an admin. Switch to an admin to manage properties, policies, reservations and operators.'
+                ? 'Your role no longer allows this. Only an administrator can manage properties, policies, reservations and operators.'
                 : e.message
             : 'The API is not answering.',
         ),
@@ -510,11 +511,12 @@ const ROLES: UserRole[] = ['viewer', 'operator', 'admin']
 
 function UserAdmin() {
   const [users, setUsers] = useState<Operator[] | null>(null)
-  const [form, setForm] = useState<{ email: string; display_name: string; role: UserRole }>({
-    email: '',
-    display_name: '',
-    role: 'operator',
-  })
+  const [form, setForm] = useState<{
+    email: string
+    display_name: string
+    role: UserRole
+    password: string
+  }>({ email: '', display_name: '', role: 'operator', password: '' })
   const [busy, setBusy] = useState(false)
   const err = useAdminError()
 
@@ -532,8 +534,9 @@ function UserAdmin() {
         email: form.email.trim(),
         display_name: form.display_name.trim(),
         role: form.role,
+        password: form.password || undefined,
       })
-      setForm({ email: '', display_name: '', role: 'operator' })
+      setForm({ email: '', display_name: '', role: 'operator', password: '' })
       load()
     } catch (e) {
       err.show(e)
@@ -546,6 +549,18 @@ function UserAdmin() {
     err.clear()
     try {
       await updateUser(id, body)
+      load()
+    } catch (e) {
+      err.show(e)
+    }
+  }
+
+  const resetPassword = async (u: Operator) => {
+    const next = window.prompt(`New password for ${u.email} (at least 8 characters)`)
+    if (!next) return
+    err.clear()
+    try {
+      await setUserPassword(u.id, next)
       load()
     } catch (e) {
       err.show(e)
@@ -576,6 +591,19 @@ function UserAdmin() {
                 </option>
               ))}
             </select>
+            <span
+              className={`chip ${u.has_password ? 'tone-muted' : 'tone-warn'}`}
+              title={
+                u.has_password
+                  ? 'This account can sign in'
+                  : 'No password set, so this account cannot sign in yet'
+              }
+            >
+              {u.has_password ? 'can sign in' : 'no password'}
+            </span>
+            <button className="btn btn-small" onClick={() => resetPassword(u)}>
+              Set password
+            </button>
             <button
               className={`chip ${u.is_active ? 'tone-ok' : 'tone-muted'}`}
               onClick={() => change(u.id, { is_active: !u.is_active })}
@@ -606,6 +634,18 @@ function UserAdmin() {
         >
           Add
         </button>
+      </div>
+      <div className="new-case">
+        <input
+          type="password"
+          value={form.password}
+          onChange={(e) => setForm({ ...form, password: e.target.value })}
+          placeholder="Password (optional, min 8)"
+          autoComplete="new-password"
+        />
+        <span className="muted">
+          leave empty to provision the account now and set a password later
+        </span>
       </div>
       <div className="new-case">
         <select

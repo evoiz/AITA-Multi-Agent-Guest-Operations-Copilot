@@ -24,6 +24,8 @@ ERROR_STATUS_CODES: dict[ResponseSignal, int] = {
     ResponseSignal.ENTITY_CONFLICT: status.HTTP_409_CONFLICT,
     ResponseSignal.IDENTITY_REQUIRED: status.HTTP_401_UNAUTHORIZED,
     ResponseSignal.IDENTITY_UNKNOWN: status.HTTP_401_UNAUTHORIZED,
+    ResponseSignal.INVALID_CREDENTIALS: status.HTTP_401_UNAUTHORIZED,
+    ResponseSignal.TOKEN_INVALID: status.HTTP_401_UNAUTHORIZED,
     ResponseSignal.PERMISSION_DENIED: status.HTTP_403_FORBIDDEN,
     ResponseSignal.WORKFLOW_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ResponseSignal.AGENT_OUTPUT_INVALID: status.HTTP_502_BAD_GATEWAY,
@@ -90,7 +92,9 @@ async def handle_application_error(
 app.include_router(base_router)
 
 from src.routes.admin import admin_router  # noqa: E402  (import after app config)
+from src.routes.auth import auth_router  # noqa: E402
 from src.routes.cases import cases_router  # noqa: E402
 
+app.include_router(auth_router)
 app.include_router(cases_router)
 app.include_router(admin_router)

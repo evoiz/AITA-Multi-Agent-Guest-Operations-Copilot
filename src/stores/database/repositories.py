@@ -297,6 +297,13 @@ class UserRepository:
         row = self.session.get(User, user_id)
         return self._shape(row) if row else None
 
+    def password_hash_for(self, email: str) -> str | None:
+        """The stored hash, fetched separately so `_shape` never carries a
+        credential into an API response or a log line."""
+        return self.session.scalar(
+            select(User.password_hash).where(User.email == email.strip().lower())
+        )
+
     def list(self, active_only: bool = False) -> list[dict[str, Any]]:
         statement = select(User).order_by(User.email)
         if active_only:
@@ -323,12 +330,15 @@ class UserRepository:
 
     @staticmethod
     def _shape(row: User) -> dict[str, Any]:
+        """Never includes `password_hash`. The credential leaves the database
+        only through `password_hash_for`, which one caller uses."""
         return {
             "id": row.id,
             "email": row.email,
             "display_name": row.display_name,
             "role": row.role,
             "is_active": row.is_active,
+            "has_password": bool(row.password_hash),
             "created_at": _iso(row.created_at),
         }
 

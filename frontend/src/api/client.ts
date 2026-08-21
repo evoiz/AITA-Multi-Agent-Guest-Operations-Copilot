@@ -127,24 +127,34 @@ export class ApiError extends Error {
   }
 }
 
-const IDENTITY_KEY = 'aita.operatorEmail'
+const TOKEN_KEY = 'aita.accessToken'
 
 /**
- * Who the dashboard is acting as.
+ * The access token, and what happens when it stops working.
  *
- * Sent on every request as `X-User-Email`. The server resolves it against the
- * `users` table — this identifies an operator, it does not authenticate one
- * (see src/routes/dependencies.py). It is what makes an approval attributable
- * to a person instead of to a hardcoded string.
+ * Kept in localStorage so a reload does not sign the operator out. That is a
+ * deliberate trade: a token in localStorage is readable by any script that
+ * gets injected into the page, which is why the production answer is an
+ * httpOnly cookie issued by Supabase Auth. For a same-origin dashboard behind
+ * a login this is the normal MVP choice, and the exposure is written down
+ * rather than left implicit.
  */
-let operatorEmail: string | null = localStorage.getItem(IDENTITY_KEY)
+let accessToken: string | null = localStorage.getItem(TOKEN_KEY)
 
-export const getOperatorEmail = () => operatorEmail
+/** Called when the server rejects our token, so the app can show the login
+ * screen instead of a wall of failures. */
+let onUnauthenticated: (() => void) | null = null
 
-export function setOperatorEmail(email: string | null): void {
-  operatorEmail = email
-  if (email) localStorage.setItem(IDENTITY_KEY, email)
-  else localStorage.removeItem(IDENTITY_KEY)
+export const getToken = () => accessToken
+
+export function setToken(token: string | null): void {
+  accessToken = token
+  if (token) localStorage.setItem(TOKEN_KEY, token)
+  else localStorage.removeItem(TOKEN_KEY)
+}
+
+export function setUnauthenticatedHandler(handler: (() => void) | null): void {
+  onUnauthenticated = handler
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -152,11 +162,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(operatorEmail ? { 'X-User-Email': operatorEmail } : {}),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(init?.headers ?? {}),
     },
   })
-  if (!response.ok) throw await toApiError(response)
+  if (!response.ok) {
+    const error = await toApiError(response)
+    // An expired or revoked token is not a page-level error to render; it
+    // means this session is over. Handle it once, here, rather than in every
+    // component that happens to be mid-request.
+    if (response.status === 401 && !path.startsWith('/api/auth/login')) {
+      setToken(null)
+      onUnauthenticated?.()
+    }
+    throw error
+  }
   // 204 No Content: nothing to parse.
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
@@ -178,7 +198,41 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, signal, detail)
 }
 
+export interface Operator {
+  id: string
+  email: string
+  display_name: string
+  role: UserRole
+  is_active: boolean
+  has_password: boolean
+  created_at: string | null
+}
+
+export type UserRole = 'viewer' | 'operator' | 'admin'
+
+export interface Session {
+  user: Operator
+  expires_at: string
+}
+
 export const health = () => request<HealthResponse>('/health')
+
+export async function login(email: string, password: string): Promise<Operator> {
+  const body = await request<{ access_token: string; user: Operator }>(
+    '/api/auth/login',
+    { method: 'POST', body: JSON.stringify({ email, password }) },
+  )
+  setToken(body.access_token)
+  return body.user
+}
+
+export const me = () => request<Session>('/api/auth/me')
+
+/** Signing out is discarding the token: it is stateless and short-lived, so
+ * there is nothing for the server to invalidate. */
+export function logout(): void {
+  setToken(null)
+}
 
 export const listCases = (status?: string) =>
   request<CaseSummary[]>(
@@ -216,17 +270,6 @@ export const decide = (
 
 
 // ------------------------------------------------------------------- admin
-
-export type UserRole = 'viewer' | 'operator' | 'admin'
-
-export interface Operator {
-  id: string
-  email: string
-  display_name: string
-  role: UserRole
-  is_active: boolean
-  created_at: string | null
-}
 
 export interface Company {
   id: string
@@ -325,7 +368,14 @@ export const createUser = (body: {
   email: string
   display_name?: string
   role: UserRole
+  password?: string
 }) => request<Operator>(`${admin}/users`, { method: 'POST', body: JSON.stringify(body) })
+
+export const setUserPassword = (id: string, password: string) =>
+  request<Operator>(`${admin}/users/${id}/password`, {
+    method: 'PUT',
+    body: JSON.stringify({ password }),
+  })
 export const updateUser = (
   id: string,
   body: { role?: UserRole; is_active?: boolean; display_name?: string },

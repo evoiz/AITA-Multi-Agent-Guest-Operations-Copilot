@@ -7,9 +7,11 @@ const DECIDABLE = new Set(['awaiting_approval', 'escalated', 'escalated_urgent']
  * the workflow — nothing is ever delivered to a real guest. */
 export function DecisionPanel({
   detail,
+  canDecide,
   onDecided,
 }: {
   detail: CaseDetail
+  canDecide: boolean
   onDecided: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -18,7 +20,7 @@ export function DecisionPanel({
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
-  const decidable = DECIDABLE.has(detail.status)
+  const decidable = DECIDABLE.has(detail.status) && canDecide
 
   const submit = async (action: 'approve' | 'edit' | 'reject') => {
     setBusy(action)
@@ -46,7 +48,9 @@ export function DecisionPanel({
           <h2>Decision</h2>
         </header>
         <p className="state">
-          {detail.status === 'sent_simulated'
+          {!canDecide && DECIDABLE.has(detail.status)
+            ? 'This case is waiting for a decision, but your role is read-only. An operator or administrator has to settle it.'
+            : detail.status === 'sent_simulated'
             ? 'This response was approved and the send was simulated. No further action.'
             : detail.status === 'rejected'
               ? 'This response was rejected. No message was sent.'

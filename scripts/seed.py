@@ -8,13 +8,16 @@ res-0001 (Wi-Fi question), res-0002 (early check-in), res-0003 (safety).
 Property prop-0002 deliberately has NO wifi policy, so the Policy agent's
 "missing information" path is demonstrable with real data.
 
-Four operators are seeded, one per role plus the `system@local` fallback, so
-role enforcement can be demonstrated by switching user in the dashboard.
+Three operators are seeded — an administrator whose address and password come
+from `.env`, plus a demo operator and viewer — so role enforcement can be
+demonstrated by signing in as each.
 """
 
 from datetime import datetime, timedelta, timezone
 
+from src.core.config import get_settings
 from src.core.logger import configure_logging, get_logger
+from src.core.security import hash_password
 from src.stores.database.models import (
     Company,
     Property,
@@ -33,24 +36,10 @@ COMPANIES = [
     {"id": "cmp-0001", "name": "Aurora Stays Ltd"},
 ]
 
-USERS = [
-    # `system@local` is what an unauthenticated case request falls back to, so
-    # the MVP keeps working without an identity header. It is deliberately an
-    # operator and not an admin: no anonymous request can touch reference data.
-    {
-        "id": "usr-0000",
-        "email": "system@local",
-        "display_name": "Unattributed (no identity header)",
-        "role": "operator",
-        "is_active": True,
-    },
-    {
-        "id": "usr-0001",
-        "email": "amina.admin@aurorastays.example",
-        "display_name": "Amina Rahal",
-        "role": "admin",
-        "is_active": True,
-    },
+# Demo operators, one per role, so role enforcement can be shown rather than
+# described. Their password comes from DEMO_USER_PASSWORD; without it they
+# exist but cannot sign in.
+DEMO_USERS = [
     {
         "id": "usr-0002",
         "email": "karim.ops@aurorastays.example",
@@ -204,13 +193,53 @@ RESERVATIONS = [
 ]
 
 
+def seed_users(session) -> list[dict]:
+    """The bootstrap administrator plus the demo operators.
+
+    The administrator's address and password come from `ADMIN_EMAIL` and
+    `ADMIN_PASSWORD` in the root `.env`, so the credential that can change
+    every property and policy is never a literal in this repository. With no
+    `ADMIN_PASSWORD` the account is still created — it simply cannot sign in,
+    and the log says so.
+    """
+    settings = get_settings()
+    catalog = CatalogRepository(session)
+
+    admin = {
+        "id": "usr-0001",
+        "email": settings.admin_email.strip().lower(),
+        "display_name": "Administrator",
+        "role": "admin",
+        "is_active": True,
+    }
+    if settings.admin_password:
+        admin["password_hash"] = hash_password(
+            settings.admin_password.get_secret_value()
+        )
+    users = [admin]
+
+    demo_password = (
+        hash_password(settings.demo_user_password.get_secret_value())
+        if settings.demo_user_password
+        else None
+    )
+    for values in DEMO_USERS:
+        row = dict(values)
+        if demo_password:
+            row["password_hash"] = demo_password
+        users.append(row)
+
+    for values in users:
+        catalog.upsert(User, values)
+    return users
+
+
 def seed_session(session) -> None:
     """Upsert all synthetic rows on an open session. Shared by the CLI entry
     point and the test fixtures, so evals run against the same data the
     reviewer sees."""
     catalog = CatalogRepository(session)
-    for values in USERS:
-        catalog.upsert(User, values)
+    seed_users(session)
     for values in COMPANIES:
         catalog.upsert(Company, values)
     for values in PROPERTIES:
@@ -223,16 +252,30 @@ def seed_session(session) -> None:
 
 def main() -> None:
     configure_logging("INFO")
+    settings = get_settings()
     with session_scope() as session:
         seed_session(session)
     logger.info(
         "Seeded %d users, %d companies, %d properties, %d policies, %d reservations",
-        len(USERS),
+        len(DEMO_USERS) + 1,
         len(COMPANIES),
         len(PROPERTIES),
         len(POLICIES),
         len(RESERVATIONS),
     )
+    if settings.admin_password:
+        logger.info("Administrator can sign in as %s", settings.admin_email)
+    else:
+        logger.warning(
+            "ADMIN_PASSWORD is not set: %s exists but cannot sign in. Set it in "
+            ".env and re-run `make seed`.",
+            settings.admin_email,
+        )
+    if not settings.demo_user_password:
+        logger.warning(
+            "DEMO_USER_PASSWORD is not set: the operator and viewer accounts "
+            "cannot sign in, so role enforcement cannot be demonstrated."
+        )
 
 
 if __name__ == "__main__":

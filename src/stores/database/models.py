@@ -60,6 +60,11 @@ class User(Base):
     """The natural key. Identity arrives as this value — see
     `src/routes/dependencies.py` for what that does and does not guarantee."""
 
+    password_hash: Mapped[str | None] = mapped_column(String(128), default=None)
+    """bcrypt hash. Nullable on purpose: an account with no password exists but
+    cannot sign in, which is how an operator is provisioned before their
+    password is set."""
+
     display_name: Mapped[str] = mapped_column(String(255), default="")
     role: Mapped[str] = mapped_column(String(16), default="viewer")
     """viewer | operator | admin — see src/enums/user_role.py"""

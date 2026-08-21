@@ -1,29 +1,29 @@
 """Who is making this request, and may they?
 
-## Read this before trusting anything here
+Authentication is a bearer token: the operator signs in at
+`POST /api/auth/login`, gets a short-lived HS256 JWT, and sends it as
+`Authorization: Bearer <token>` on every request. This module verifies it and
+resolves the acting operator.
 
-This module **identifies** an operator. It does **not authenticate** one. The
-caller states who they are in an `X-User-Email` header and the server looks
-that email up in the `users` table — so anyone who knows an operator's email
-can act as them. That is a deliberate, documented MVP simplification, not an
-oversight.
+## What is trusted, and what is not
 
-It exists in this shape for two reasons:
+The **token** proves who is asking: it is signed, so its `sub` and `email`
+cannot be edited by the client. The **database** decides what they may do: the
+user row is re-read on every request, so deactivating an operator or changing
+their role takes effect immediately rather than whenever their token happens
+to expire. A role claim also rides in the token, but only so the dashboard can
+render the right controls — it is never the basis of an authorization decision.
 
-1. It makes a decision attributable to a real row in `users` instead of to the
-   free-text string the client used to send in the request body. A client can
-   no longer claim to be anyone simply by typing a name — the same principle
-   the agent tools apply to model-supplied ids.
-2. It is the single swap-in point for real authentication. In production this
-   function verifies a Supabase JWT (JWKS, `aud`, `exp`) and reads the email,
-   role and `company_id` from the token's **claims**. Every call site and every
-   role check stays exactly as it is; one function changes.
+That costs one indexed lookup per request. For a system where revoking
+someone's access is an operational event, waiting out a token is the wrong
+default.
 
-Until that swap happens, anything sensitive must sit behind a network boundary,
-and `ADMIN_API_KEY` (below) is the switch to turn on for any non-local deploy.
+## The production path
 
-Roles are enforced here at the edge and re-stated in the controller for the
-case lifecycle, because the controller already owns state transitions.
+Supabase Auth issues the JWT instead of `POST /api/auth/login`, and
+`decode_access_token` verifies it against the published JWKS rather than a
+shared secret. `company_id` joins the claims and row-level security keys on
+it. Every call site below, and every role check, stays exactly as it is.
 """
 
 from __future__ import annotations
@@ -40,75 +40,62 @@ from src.core.exceptions import (
     PermissionDeniedError,
 )
 from src.core.logger import get_logger
+from src.core.security import decode_access_token
 from src.enums.user_role import UserRole
 from src.stores.database.repositories import UserRepository
 from src.stores.database.session import get_session
 
 logger = get_logger(__name__)
 
-FALLBACK_EMAIL = "system@local"
-"""Who an un-identified request acts as on the case endpoints.
 
-Seeded as an `operator`, never an `admin`: an anonymous request can work the
-queue (the MVP's existing open posture) but can never touch reference data.
-"""
+def _bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        raise IdentityRequiredError(
+            "this endpoint needs an Authorization: Bearer <token> header; "
+            "sign in at POST /api/auth/login"
+        )
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise IdentityRequiredError("the Authorization header must be 'Bearer <token>'")
+    return token.strip()
 
 
 def current_user(
     session: Annotated[Session, Depends(get_session)],
-    x_user_email: Annotated[str | None, Header()] = None,
+    authorization: Annotated[str | None, Header()] = None,
 ) -> dict:
-    """Resolve the acting operator, falling back to the unattributed account.
+    """Resolve the signed-in operator, or refuse the request."""
+    claims = decode_access_token(_bearer_token(authorization))
 
-    Used by the case endpoints, which keep working without a header so the
-    demo and the existing test suite are unaffected.
-    """
-    users = UserRepository(session)
-    if x_user_email:
-        user = users.get_by_email(x_user_email)
-        if user is None:
-            raise IdentityUnknownError(f"no operator with email {x_user_email}")
-        if not user["is_active"]:
-            raise PermissionDeniedError(f"operator {x_user_email} is deactivated")
-        return user
-
-    fallback = users.get_by_email(FALLBACK_EMAIL)
-    if fallback is None:
-        raise IdentityRequiredError(
-            "no X-User-Email header and no fallback operator is seeded"
+    user = UserRepository(session).get(claims["sub"])
+    if user is None:
+        # A valid signature for an account that no longer exists.
+        raise IdentityUnknownError("this account no longer exists")
+    if not user["is_active"]:
+        raise PermissionDeniedError("this account has been deactivated")
+    if user["role"] != claims.get("role"):
+        # Not an error: a role was changed after the token was issued, and the
+        # database wins. Logged because it explains a UI that looks stale.
+        logger.info(
+            "role changed since sign-in for %s: token says %s, database says %s",
+            user["email"], claims.get("role"), user["role"],
         )
-    logger.warning("request carries no identity; acting as %s", FALLBACK_EMAIL)
-    return fallback
-
-
-def identified_user(
-    session: Annotated[Session, Depends(get_session)],
-    x_user_email: Annotated[str | None, Header()] = None,
-) -> dict:
-    """Resolve the acting operator, with **no** fallback.
-
-    Used by the admin endpoints: writing reference data always names a person.
-    """
-    if not x_user_email:
-        raise IdentityRequiredError(
-            "this endpoint requires an X-User-Email header naming an operator"
-        )
-    return current_user(session=session, x_user_email=x_user_email)
+    return user
 
 
 def require_role(*roles: UserRole):
     """Build a dependency that admits only the given roles.
 
     Admin routes additionally honour `ADMIN_API_KEY`: when that setting is
-    non-empty the request must also carry a matching `X-Admin-Key`. It is empty
-    by default so the local demo works, and it is the first thing to set for
-    any deployment that is reachable by anyone else.
+    non-empty the request must also carry a matching `X-Admin-Key`. It is a
+    second factor for reference-data writes, empty by default so the local
+    demo works.
     """
     allowed = {role.value for role in roles}
-    needs_admin_key = UserRole.ADMIN in roles and len(allowed) == 1
+    needs_admin_key = roles == (UserRole.ADMIN,)
 
     def dependency(
-        user: Annotated[dict, Depends(identified_user)],
+        user: Annotated[dict, Depends(current_user)],
         x_admin_key: Annotated[str | None, Header()] = None,
     ) -> dict:
         if needs_admin_key:
@@ -128,7 +115,10 @@ def require_role(*roles: UserRole):
 
 
 CurrentUser = Annotated[dict, Depends(current_user)]
-"""The acting operator on a case endpoint — falls back when un-identified."""
+"""Any signed-in operator."""
+
+OperatorUser = Annotated[dict, Depends(require_role(UserRole.OPERATOR, UserRole.ADMIN))]
+"""Someone who may act on the queue, not merely read it."""
 
 AdminUser = Annotated[dict, Depends(require_role(UserRole.ADMIN))]
-"""An explicitly identified admin. Required for every reference-data write."""
+"""Required for every reference-data write and for managing operators."""

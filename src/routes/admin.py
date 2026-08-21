@@ -17,6 +17,8 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from src.controllers.AdminController import AdminController
+from src.controllers.AuthController import AuthController
+from src.core.security import hash_password
 from src.models.admin import (
     CompanyCreate,
     CompanyOut,
@@ -34,6 +36,7 @@ from src.models.admin import (
     UserOut,
     UserUpdate,
 )
+from src.models.auth import PasswordUpdate
 from src.routes.dependencies import AdminUser
 from src.stores.database.session import get_session
 
@@ -170,9 +173,31 @@ def list_users(
 
 @admin_router.post("/users", response_model=UserOut, status_code=Created)
 def create_user(body: UserCreate, ctl: Ctl, actor: AdminUser) -> dict[str, Any]:
+    """Provision an operator. A password may be set now or later; without one
+    the account exists but cannot sign in."""
     values = body.model_dump()
     values["role"] = body.role.value
+    password = values.pop("password", None)
+    if password:
+        values["password_hash"] = hash_password(password)
     return ctl.create_user(values)
+
+
+@admin_router.put("/users/{user_id}/password", response_model=UserOut)
+def set_user_password(
+    user_id: str,
+    body: PasswordUpdate,
+    session: Annotated[Session, Depends(get_session)],
+    actor: AdminUser,
+) -> dict[str, Any]:
+    """Set or replace an operator's password.
+
+    Deliberately a separate endpoint from the rest of the user record: a
+    credential should not be changeable by the same PATCH that renames
+    somebody, and this way the audit story for "who changed a password" is a
+    single route.
+    """
+    return AuthController(session).set_password(user_id, body.password)
 
 
 @admin_router.patch("/users/{user_id}", response_model=UserOut)

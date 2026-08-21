@@ -14,10 +14,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-# Force fake mode before any src import reads Settings: tests must never
-# depend on a developer's .env or hit a paid API.
+# Force these before any src import reads Settings: tests must never depend on
+# a developer's .env, hit a paid API, or authenticate with a real credential.
 os.environ["MODEL_MODE"] = "fake"
 os.environ.pop("FAKE_FAILURE", None)
+os.environ["JWT_SECRET"] = "test-only-signing-key-not-used-anywhere-else"
+os.environ["ADMIN_EMAIL"] = "admin@test.example"
+os.environ["ADMIN_PASSWORD"] = "test-admin-password"
+os.environ["DEMO_USER_PASSWORD"] = "test-demo-password"
+os.environ["ADMIN_API_KEY"] = ""
 
 from src.core.config import Settings, get_settings  # noqa: E402
 from src.stores.database import session as db_session  # noqa: E402
@@ -101,19 +106,23 @@ def fake_temporal():
     return FakeTemporalClient()
 
 
-SEEDED_ADMIN = "amina.admin@aurorastays.example"
+SEEDED_ADMIN = "admin@test.example"
 SEEDED_OPERATOR = "karim.ops@aurorastays.example"
 SEEDED_VIEWER = "nadia.view@aurorastays.example"
+ADMIN_PASSWORD = "test-admin-password"
+DEMO_PASSWORD = "test-demo-password"
 
 
 @pytest.fixture
-def api_client(sqlite_db, fake_temporal):
-    """A TestClient whose session and Temporal client are the test doubles.
+def client_factory(sqlite_db, fake_temporal):
+    """Builds independent TestClients over the same app and database.
 
-    Sends no identity header by default, so the case endpoints exercise the
-    unattributed fallback exactly as an un-identified caller would. Tests that
-    care about identity pass `headers={"X-User-Email": ...}` per request, and
-    `admin_client` below is the identified-admin variant."""
+    Each client is its own object with its own headers, so a test can hold an
+    admin and a viewer at once and they cannot overwrite each other's token —
+    which is exactly what a role-enforcement test needs to do.
+    """
+    from contextlib import ExitStack
+
     from fastapi.testclient import TestClient
 
     from src.main import app
@@ -139,16 +148,52 @@ def api_client(sqlite_db, fake_temporal):
         return True
 
     temporal_client.try_connect = no_connect
+    stack = ExitStack()
+
+    def make(email: str | None = None, password: str | None = None):
+        client = stack.enter_context(TestClient(app))
+        if email:
+            # Signed in through the real endpoint, never a hand-minted token:
+            # every authenticated test therefore also exercises login, so a
+            # break there cannot hide behind a fixture that bypasses it.
+            response = client.post(
+                "/api/auth/login", json={"email": email, "password": password}
+            )
+            assert response.status_code == 200, response.text
+            client.headers.update(
+                {"Authorization": f"Bearer {response.json()['access_token']}"}
+            )
+        return client
+
     try:
-        with TestClient(app) as client:
-            yield client
+        yield make
     finally:
+        stack.close()
         temporal_client.try_connect = original
         app.dependency_overrides.clear()
 
 
 @pytest.fixture
-def admin_client(api_client):
-    """The same client, always identified as the seeded admin."""
-    api_client.headers.update({"X-User-Email": SEEDED_ADMIN})
-    return api_client
+def anon_client(client_factory):
+    """No access token — for asserting that endpoints refuse anonymous
+    callers."""
+    return client_factory()
+
+
+@pytest.fixture
+def api_client(client_factory):
+    """Signed in as an operator — the default for tests about the case queue,
+    which is what an operator does all day."""
+    return client_factory(SEEDED_OPERATOR, DEMO_PASSWORD)
+
+
+@pytest.fixture
+def admin_client(client_factory):
+    """Signed in as the administrator from ADMIN_EMAIL/ADMIN_PASSWORD."""
+    return client_factory(SEEDED_ADMIN, ADMIN_PASSWORD)
+
+
+@pytest.fixture
+def viewer_client(client_factory):
+    """Signed in as a read-only viewer."""
+    return client_factory(SEEDED_VIEWER, DEMO_PASSWORD)

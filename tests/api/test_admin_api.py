@@ -8,7 +8,7 @@ there is no DELETE for a company, a property or a reservation.
 
 from datetime import datetime, timedelta, timezone
 
-from tests.conftest import SEEDED_ADMIN, SEEDED_OPERATOR, SEEDED_VIEWER
+from tests.conftest import SEEDED_ADMIN
 
 TOMORROW = datetime.now(timezone.utc) + timedelta(days=1)
 
@@ -27,30 +27,16 @@ def _reservation_payload(**overrides) -> dict:
 # ------------------------------------------------------- identity and roles
 
 
-def test_admin_routes_refuse_an_unidentified_request(api_client):
-    """Unlike the case endpoints, reference data always names a person: there
-    is no unattributed fallback here."""
-    response = api_client.post("/api/admin/companies", json={"name": "Nobody Ltd"})
+def test_admin_routes_refuse_an_anonymous_request(anon_client):
+    """Reference data always names a person; there is no anonymous path."""
+    response = anon_client.post("/api/admin/companies", json={"name": "Nobody Ltd"})
 
     assert response.status_code == 401
     assert response.json()["signal"] == "IDENTITY_REQUIRED"
 
 
-def test_an_unknown_identity_is_refused(api_client):
-    response = api_client.get(
-        "/api/admin/companies", headers={"X-User-Email": "ghost@nowhere.example"}
-    )
-
-    assert response.status_code == 401
-    assert response.json()["signal"] == "IDENTITY_UNKNOWN"
-
-
-def test_a_viewer_cannot_write_reference_data(api_client):
-    response = api_client.post(
-        "/api/admin/companies",
-        json={"name": "Viewer Ltd"},
-        headers={"X-User-Email": SEEDED_VIEWER},
-    )
+def test_a_viewer_cannot_write_reference_data(viewer_client):
+    response = viewer_client.post("/api/admin/companies", json={"name": "Viewer Ltd"})
 
     assert response.status_code == 403
     assert response.json()["signal"] == "PERMISSION_DENIED"
@@ -62,24 +48,27 @@ def test_an_operator_cannot_write_reference_data(api_client):
     response = api_client.post(
         "/api/admin/properties",
         json={"company_id": "cmp-0001", "name": "Operator House"},
-        headers={"X-User-Email": SEEDED_OPERATOR},
     )
 
     assert response.status_code == 403
 
 
-def test_a_deactivated_operator_is_refused(admin_client, api_client):
+def test_a_deactivated_admin_loses_access_at_once(admin_client, client_factory):
+    """Their token is still valid and unexpired; the account is not."""
     created = admin_client.post(
         "/api/admin/users",
-        json={"email": "temp.admin@aurorastays.example", "role": "admin"},
+        json={
+            "email": "temp.admin@aurorastays.example",
+            "role": "admin",
+            "password": "temporary-access",
+        },
     ).json()
+    theirs = client_factory("temp.admin@aurorastays.example", "temporary-access")
+    assert theirs.get("/api/admin/companies").status_code == 200
+
     admin_client.patch(f"/api/admin/users/{created['id']}", json={"is_active": False})
 
-    response = api_client.get(
-        "/api/admin/companies", headers={"X-User-Email": created["email"]}
-    )
-
-    assert response.status_code == 403
+    assert theirs.get("/api/admin/companies").status_code == 403
 
 
 def test_an_admin_may_read_and_write(admin_client):

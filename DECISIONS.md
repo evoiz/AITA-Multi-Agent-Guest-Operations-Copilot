@@ -94,12 +94,20 @@ contract. `runner.py` maps transient litellm errors to `ModelTransientError`,
 which stays retryable in the workflow, while `AgentOutputInvalidError` remains
 non-retryable — so the trace tells an operator which of the two happened.
 
-**What the live run showed about the design.** In the early-check-in scenario
-the Review agent recommended `approve`; the case was escalated anyway, because
-the deterministic gate escalates whenever the policy requires manager
-approval. That is exactly the separation in §4 doing its job against a real
-model's judgment, and it is the single most useful thing the live run
-demonstrated.
+**What the live runs showed about the design.** The early-check-in scenario was
+run twice against the same model and the Review agent behaved differently each
+time: once it recommended `approve`, once `escalate` while flagging the guest's
+own name and check-in date as "unverified" (both were in fact supplied by the
+reservation tool — it was over-strict). Another run listed the same policy
+twice in `confirmed`. **The case was escalated correctly every time**, because
+the deterministic gate escalates whenever the policy requires manager approval,
+regardless of what the Review agent recommends.
+
+That variance is the argument for §4 stated in measurements rather than in
+prose: a real model's judgment on the same input is not stable, so the decision
+cannot be the model's to make. It is also why the evals assert status,
+grounding and forbidden claims rather than the model's wording or its
+recommendation.
 
 **A gap the live run exposed.** Re-sending an identical message for a case that
 had already been approved and "sent" restarted its workflow and rewound the

@@ -13,7 +13,7 @@ import react from '@vitejs/plugin-react'
  * relative URLs and never meets CORS. `nginx.conf` does the same job in the
  * container image, so the same build works in both places.
  */
-const API_PATHS = ['/chat', '/health', '/tasks']
+const API_PATHS = ['/api', '/health']
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '..', '')

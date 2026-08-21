@@ -18,9 +18,11 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt
 
 COPY src ./src
-# Migrations ship with the image so the `migrate` service can run them.
+# Migrations and the seed script ship with the image, so the `migrate` service
+# can bring an empty database all the way to a demoable state.
 COPY alembic.ini ./
 COPY alembic ./alembic
+COPY scripts ./scripts
 
 # `src` is imported from the working directory — there is no installed
 # distribution, which is why /app is both WORKDIR and the import root.

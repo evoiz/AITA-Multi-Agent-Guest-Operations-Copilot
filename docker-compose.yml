@@ -5,9 +5,16 @@
 # `${VAR}` interpolation here and the containers' environment.
 #
 # The `environment:` blocks below exist only to override host-specific values:
-# inside this network the dependencies answer to `redis`, `postgres`, and
-# `qdrant`, not to `localhost`.
+# inside this network the dependencies answer to `postgres` and `temporal`,
+# not to `localhost`.
+#
+#   docker compose up --build          the whole stack
+#   docker compose up -d postgres      just the database (for local dev)
 name: aita_guest_ops_copilot
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-aita_guest_ops_copilot}
+  TEMPORAL_ADDRESS: temporal:7233
 
 services:
   api:
@@ -15,14 +22,15 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-aita_guest_ops_copilot}
+    environment: *app-env
     ports:
       - "${APP_PORT:-8000}:8000"
     depends_on:
       # Waits on the schema, not merely on the server being up.
       migrate:
         condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -33,17 +41,32 @@ services:
       timeout: 5s
       retries: 10
 
-  # Runs once per `up`, applies migrations, exits. Everything that touches the
-  # database waits for it to finish successfully, so no container can start
-  # against a schema that has not been brought forward.
+  # The Temporal worker: where the agents actually run. Separate from the API
+  # so model work cannot stall request handling, and so it can be scaled or
+  # restarted on its own.
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment: *app-env
+    command: ["python", "-m", "src.temporal.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+
+  # Runs once per `up`, applies migrations and loads the synthetic seed, then
+  # exits. Everything that touches the database waits for it to finish
+  # successfully, so no container starts against an un-migrated schema.
   migrate:
     build: .
     restart: "no"
     env_file:
       - .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-aita_guest_ops_copilot}
-    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.seed"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,6 +90,23 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # The Temporal dev server: in-memory, single binary, Web UI included.
+  # Reviewers who prefer the documented CLI path (`temporal server start-dev`)
+  # can skip this service and point TEMPORAL_ADDRESS at localhost:7233.
+  temporal:
+    image: temporalio/temporal:latest
+    restart: unless-stopped
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--log-level", "warn"]
+    ports:
+      - "${TEMPORAL_PORT:-7233}:7233"
+      # The Temporal Web UI: workflow histories, retries, signals.
+      - "${TEMPORAL_UI_PORT:-8233}:8233"
+    healthcheck:
+      test: ["CMD", "temporal", "workflow", "list", "--address", "localhost:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   frontend:
     build:

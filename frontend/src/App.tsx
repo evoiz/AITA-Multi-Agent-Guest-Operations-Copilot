@@ -1,33 +1,83 @@
 import { useEffect, useState } from 'react'
 import { health, type HealthResponse } from './api/client'
-import { ChatPanel } from './components/ChatPanel'
+import { CaseList } from './components/CaseList'
+import { CaseDetailView } from './components/CaseDetail'
+import { NewCaseForm } from './components/NewCaseForm'
 
 export default function App() {
   const [status, setStatus] = useState<HealthResponse | null>(null)
   const [offline, setOffline] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Bumping this re-runs the list's fetch: after ingesting or deciding, the
+  // operator should not wait for the next poll tick to see the change.
+  const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     health().then(setStatus).catch(() => setOffline(true))
   }, [])
 
+  const refresh = () => setRefreshKey((k) => k + 1)
+
   return (
     <main className="app">
       <header className="app-head">
         <h1>AITA Guest Ops Copilot</h1>
-        {/* The health probe doubles as a wiring check: if the proxy or the
-            API is misconfigured, this says so before anyone sends a prompt. */}
-        {offline ? (
-          <span className="badge badge-down">API unreachable</span>
-        ) : status ? (
-          <span className="badge">
-            v{status.app_version} · {status.llm_provider}
-          </span>
-        ) : (
-          <span className="badge">checking…</span>
-        )}
+        <div className="badges">
+          {offline ? (
+            <span className="chip tone-danger">API unreachable</span>
+          ) : status ? (
+            <>
+              <span className="chip tone-muted">v{status.app_version}</span>
+              <span className={`chip ${status.model_mode === 'live' ? 'tone-ok' : 'tone-wait'}`}>
+                model: {status.agent_model}
+              </span>
+              <span
+                className={`chip ${status.temporal_connected ? 'tone-ok' : 'tone-danger'}`}
+                title={
+                  status.temporal_connected
+                    ? 'Temporal is reachable'
+                    : 'Temporal is down — new cases cannot start until it is back'
+                }
+              >
+                temporal: {status.temporal_connected ? 'connected' : 'down'}
+              </span>
+            </>
+          ) : (
+            <span className="chip tone-muted">checking…</span>
+          )}
+        </div>
       </header>
 
-      <ChatPanel />
+      {offline && (
+        <p className="state state-error">
+          The API is not answering. Start it with <code>make api</code>, then reload.
+        </p>
+      )}
+
+      {!offline && status && !status.temporal_connected && (
+        <p className="state state-error">
+          Temporal is not running, so new cases cannot be started. Run{' '}
+          <code>make temporal</code> and <code>make worker</code>.
+        </p>
+      )}
+
+      <NewCaseForm
+        onCreated={(id) => {
+          setSelectedId(id)
+          refresh()
+        }}
+      />
+
+      <div className="layout">
+        <CaseList selectedId={selectedId} onSelect={setSelectedId} refreshKey={refreshKey} />
+        <div className="detail-column">
+          {selectedId ? (
+            <CaseDetailView caseId={selectedId} onChanged={refresh} />
+          ) : (
+            <p className="state">Select a case to see its context, response and trace.</p>
+          )}
+        </div>
+      </div>
     </main>
   )
 }

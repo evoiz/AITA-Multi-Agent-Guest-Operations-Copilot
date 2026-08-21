@@ -1,0 +1,20 @@
+.git
+.venv
+venv
+__pycache__
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+storage
+tests
+frontend/node_modules
+frontend/dist
+
+# The root .env is deliberately NOT excluded: the frontend build stage copies
+# it so Vite can read the one file (`envDir: '..'`). Vite only inlines
+# VITE_-prefixed values, so the API keys in it never reach the bundle, and the
+# nginx runtime stage does not copy it. The Python image never copies it
+# either — settings arrive through the environment.
+.env.local
+.env.*.local

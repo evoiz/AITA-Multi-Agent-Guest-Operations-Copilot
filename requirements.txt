@@ -1,0 +1,27 @@
+# Runtime dependencies.
+#
+# The conda environment and the container image both install from this file,
+# so they cannot drift. There is no packaging step and no `pip install -e .`:
+# `src` is imported from the repository root (see pytest.ini) and from /app in
+# the image.
+
+fastapi>=0.115,<1.0
+pydantic-settings>=2.7,<3.0
+python-multipart>=0.0.20,<1.0
+uvicorn[standard]>=0.34,<1.0
+
+# ---- database --------------------------------------------------------------
+SQLAlchemy>=2.0,<3.0
+alembic>=1.14,<2.0
+# The binary wheel avoids needing libpq headers at install time.
+psycopg[binary]>=3.2,<4.0
+
+# ---- model providers -------------------------------------------------------
+# Only the vendor named by LLM_PROVIDER (and EMBEDDING_PROVIDER) needs to be
+# installed: the factories import provider modules lazily, so an uninstalled
+# SDK for a vendor you do not run is never imported and cannot break startup.
+#
+# Uncomment a line when you switch providers.
+# anthropic>=0.40
+# openai>=1.60
+google-genai>=1.0

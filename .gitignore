@@ -1,0 +1,38 @@
+__pycache__/
+*.py[cod]
+*$py.class
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+.venv/
+venv/
+env/
+# Conda environments live outside the tree (`conda env create -f
+# environment.yml`), but keep a local prefix out of git just in case.
+envs/
+
+# The real .env never leaves the machine; the example does.
+.env
+.env.*
+!.env.example
+
+.idea/
+.vscode/
+
+build/
+dist/
+*.egg-info/
+
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+storage/uploads/*
+storage/results/*
+storage/temp/*
+!storage/*/.gitkeep

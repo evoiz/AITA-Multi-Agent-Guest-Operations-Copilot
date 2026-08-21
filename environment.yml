@@ -1,0 +1,25 @@
+# The development environment.
+#
+#   conda env create -f environment.yml     # run from the repository root
+#   conda activate AI
+#
+# To pick up new dependencies later:
+#   conda env update -f environment.yml --prune
+#
+# Conda owns the interpreter; pip owns the packages. The vendor SDKs
+# (anthropic, openai, google-genai, qdrant-client) publish to PyPI and not
+# reliably to conda-forge, and keeping every Python dependency in
+# requirements*.txt is what stops this environment and the container image
+# from drifting apart — they install from the same files.
+name: AI
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.13
+  - pip
+  - pip:
+      # Relative to this file. Run `conda env create` from the repository
+      # root so pip resolves it.
+      - -r requirements-dev.txt

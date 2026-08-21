@@ -1,0 +1,85 @@
+# The whole stack: every container this project needs to run.
+#
+# This file lives at the repository root so Compose discovers the root `.env`
+# automatically — the same file the application reads. One file serves both
+# `${VAR}` interpolation here and the containers' environment.
+#
+# The `environment:` blocks below exist only to override host-specific values:
+# inside this network the dependencies answer to `redis`, `postgres`, and
+# `qdrant`, not to `localhost`.
+name: aita_guest_ops_copilot
+
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-aita_guest_ops_copilot}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      # Waits on the schema, not merely on the server being up.
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Runs once per `up`, applies migrations, exits. Everything that touches the
+  # database waits for it to finish successfully, so no container can start
+  # against a schema that has not been brought forward.
+  migrate:
+    build: .
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-aita_guest_ops_copilot}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-aita_guest_ops_copilot}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # `service_healthy` here is what stops `migrate` racing the cluster's
+      # first start, when Postgres briefly accepts connections and then
+      # restarts to finish initialising.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_HOST_PORT:-5173}:80"
+    depends_on:
+      # nginx resolves its upstream once, at startup, so the API must already
+      # be answering — not merely created.
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

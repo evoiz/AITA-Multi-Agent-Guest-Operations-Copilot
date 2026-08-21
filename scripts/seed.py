@@ -16,6 +16,7 @@ demonstrated by signing in as each.
 from datetime import datetime, timedelta, timezone
 
 from src.core.config import get_settings
+from src.core.exceptions import InvalidCredentialsError
 from src.core.logger import configure_logging, get_logger
 from src.core.security import hash_password
 from src.stores.database.models import (
@@ -193,6 +194,28 @@ RESERVATIONS = [
 ]
 
 
+def _hash_env_password(password: str, variable: str) -> str:
+    """Hash a password that came from `.env`, and explain the likely cause when
+    it is too short.
+
+    Docker Compose reads the project `.env` for its own interpolation, so a
+    single `$` in a value is treated as a variable reference and silently
+    eaten: `pa2$w0rd` reaches the container as `pa2`. The generic "at least 8
+    characters" error then blames the operator for a password they typed
+    correctly, which is the worst kind of error message. A literal `$` is
+    escaped by doubling it.
+    """
+    try:
+        return hash_password(password)
+    except InvalidCredentialsError:
+        raise InvalidCredentialsError(
+            f"{variable} is only {len(password)} characters as the application "
+            "received it. If your password contains a '$', Docker Compose read "
+            "it as a variable and dropped the rest \u2014 escape it by doubling "
+            "it ('$$'). Otherwise choose a password of at least 8 characters."
+        ) from None
+
+
 def seed_users(session) -> list[dict]:
     """The bootstrap administrator plus the demo operators.
 
@@ -213,13 +236,15 @@ def seed_users(session) -> list[dict]:
         "is_active": True,
     }
     if settings.admin_password:
-        admin["password_hash"] = hash_password(
-            settings.admin_password.get_secret_value()
+        admin["password_hash"] = _hash_env_password(
+            settings.admin_password.get_secret_value(), "ADMIN_PASSWORD"
         )
     users = [admin]
 
     demo_password = (
-        hash_password(settings.demo_user_password.get_secret_value())
+        _hash_env_password(
+            settings.demo_user_password.get_secret_value(), "DEMO_USER_PASSWORD"
+        )
         if settings.demo_user_password
         else None
     )

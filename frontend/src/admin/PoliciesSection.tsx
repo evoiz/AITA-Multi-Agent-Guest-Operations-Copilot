@@ -118,9 +118,13 @@ export function PoliciesSection() {
             <tbody>
               {policies.data.map((p) => (
                 <tr key={p.id}>
-                  <td className="code">{p.topic}</td>
-                  <td dir="auto">{p.title}</td>
-                  <td dir="auto">{p.content || '—'}</td>
+                  <td>
+                    <span className="code">{p.topic}</span>
+                  </td>
+                  <td>
+                    <bdi>{p.title}</bdi>
+                  </td>
+                  <td>{p.content ? <bdi>{p.content}</bdi> : '—'}</td>
                   <td>
                     <button
                       type="button"

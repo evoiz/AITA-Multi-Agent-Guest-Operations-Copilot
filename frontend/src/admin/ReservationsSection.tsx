@@ -89,8 +89,12 @@ export function ReservationsSection() {
             <tbody>
               {reservations.data.map((r) => (
                 <tr key={r.id}>
-                  <td dir="auto">{r.guest_name}</td>
-                  <td dir="auto">{r.property_name}</td>
+                  <td>
+                    <bdi>{r.guest_name}</bdi>
+                  </td>
+                  <td>
+                    <bdi>{r.property_name}</bdi>
+                  </td>
                   <td>{formatDate(r.check_in)}</td>
                   <td>{formatDate(r.check_out)}</td>
                   <td>{reservationStatusLabel(m, r.status)}</td>

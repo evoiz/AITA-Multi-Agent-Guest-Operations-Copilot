@@ -68,9 +68,13 @@ export function PropertiesSection() {
             <tbody>
               {properties.data.map((p) => (
                 <tr key={p.id}>
-                  <td dir="auto">{p.name}</td>
-                  <td dir="auto">{p.address || '—'}</td>
-                  <td className="code">{p.timezone}</td>
+                  <td>
+                    <bdi>{p.name}</bdi>
+                  </td>
+                  <td>{p.address ? <bdi>{p.address}</bdi> : '—'}</td>
+                  <td>
+                    <span className="code">{p.timezone}</span>
+                  </td>
                   <td>{m.admin.policyCount(p.policy_count)}</td>
                 </tr>
               ))}

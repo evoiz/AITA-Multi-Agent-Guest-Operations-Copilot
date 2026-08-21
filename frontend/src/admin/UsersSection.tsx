@@ -88,8 +88,10 @@ export function UsersSection() {
             <tbody>
               {users.data.map((u) => (
                 <tr key={u.id}>
-                  <td className="code">{u.email}</td>
-                  <td dir="auto">{u.display_name || '—'}</td>
+                  <td>
+                    <span className="code">{u.email}</span>
+                  </td>
+                  <td>{u.display_name ? <bdi>{u.display_name}</bdi> : '—'}</td>
                   <td>
                     <select
                       className="input"

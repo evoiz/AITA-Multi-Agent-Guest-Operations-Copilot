@@ -1,0 +1,200 @@
+/*
+ * Page structure: shell, header, tabs, the two-column cases area, login.
+ * Logical properties only — RTL comes free from `dir` on <html>.
+ */
+
+.shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+  background: var(--surface);
+  border-block-end: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* A room-key tag: the one bit of ornament the header carries. */
+.brand-mark {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  border-radius: 40% 40% 50% 50%;
+  background: var(--accent);
+  position: relative;
+  flex: none;
+}
+.brand-mark::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 28%;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  inline-size: 0.35rem;
+  block-size: 0.35rem;
+  border-radius: 50%;
+  background: var(--surface);
+}
+[dir='rtl'] .brand-mark::after {
+  translate: 50% 0;
+}
+
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+}
+.identity-name {
+  font-weight: 500;
+  font-size: var(--text-sm);
+}
+.identity-role {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline: var(--space-5);
+  background: var(--surface);
+  border-block-end: 1px solid var(--border);
+}
+
+.tab {
+  border: none;
+  background: none;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-block-end: 2px solid transparent;
+  margin-block-end: -1px;
+}
+.tab:hover {
+  color: var(--text);
+}
+.tab[aria-selected='true'] {
+  color: var(--accent);
+  border-block-end-color: var(--accent);
+}
+
+.tab-note {
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.shell-main {
+  flex: 1;
+  padding: var(--space-5);
+  max-inline-size: 90rem;
+  inline-size: 100%;
+  margin-inline: auto;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-5);
+  font-size: var(--text-sm);
+  background: var(--tone-wait-bg);
+  color: var(--tone-wait-fg);
+}
+.banner--danger {
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+}
+
+/* Cases area: queue on the inline-start, detail beside it. */
+.cases-grid {
+  display: grid;
+  grid-template-columns: minmax(19rem, 24rem) 1fr;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (max-width: 56rem) {
+  .cases-grid {
+    grid-template-columns: 1fr;
+  }
+  .shell-main {
+    padding: var(--space-4);
+  }
+  .shell-header,
+  .tabs {
+    padding-inline: var(--space-4);
+  }
+}
+
+/* Login */
+.login-wrap {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, var(--accent-soft), transparent 60%),
+    var(--bg);
+}
+
+.login-card {
+  inline-size: 100%;
+  max-inline-size: 24rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-3);
+  box-shadow: var(--shadow-2);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.login-sub {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.login-lang {
+  display: flex;
+  justify-content: center;
+  margin-block-start: var(--space-2);
+}

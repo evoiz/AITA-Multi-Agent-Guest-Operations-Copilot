@@ -1,0 +1,93 @@
+/*
+ * Design tokens — the only place a raw color, size or radius is written.
+ * Light palette on :root; dark values override inside the media query.
+ *
+ * Palette: "concierge viridian" — porcelain-sage neutrals, pine-ink text,
+ * a deep viridian accent. Tones carry meaning: ok (settled/sent),
+ * wait (needs a human), danger (urgent/failed), neutral (in flight).
+ */
+:root {
+  /* color — surfaces & text */
+  --bg: #f4f6f5;
+  --surface: #ffffff;
+  --surface-sunken: #eceeed;
+  --border: #dde3e0;
+  --border-strong: #c3ccc8;
+  --text: #1a2422;
+  --text-muted: #5b6b66;
+  --text-faint: #8a9793;
+
+  /* color — accent */
+  --accent: #166a54;
+  --accent-hover: #10543f;
+  --accent-contrast: #ffffff;
+  --accent-soft: #e2efe9;
+
+  /* color — tones (badge/banner pairs) */
+  --tone-ok-bg: #e2efe9;
+  --tone-ok-fg: #14523f;
+  --tone-wait-bg: #f7ecd4;
+  --tone-wait-fg: #7a5200;
+  --tone-danger-bg: #f9e4e1;
+  --tone-danger-fg: #8f2b22;
+  --tone-neutral-bg: #e9edeb;
+  --tone-neutral-fg: #4b5a55;
+
+  /* type */
+  --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.85rem;
+  --text-md: 0.95rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.45rem;
+  --text-2xl: 1.9rem;
+
+  /* space — 4px scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* shape & depth */
+  --radius-1: 6px;
+  --radius-2: 10px;
+  --radius-3: 16px;
+  --shadow-1: 0 1px 2px rgb(26 36 34 / 0.06), 0 2px 8px rgb(26 36 34 / 0.05);
+  --shadow-2: 0 4px 16px rgb(26 36 34 / 0.1);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101615;
+    --surface: #182220;
+    --surface-sunken: #0c1110;
+    --border: #26332f;
+    --border-strong: #374641;
+    --text: #e7ecea;
+    --text-muted: #9fafaa;
+    --text-faint: #6d7c77;
+
+    --accent: #53b393;
+    --accent-hover: #6cc4a6;
+    --accent-contrast: #0c1512;
+    --accent-soft: #1c3129;
+
+    --tone-ok-bg: #1c3129;
+    --tone-ok-fg: #7fcfb2;
+    --tone-wait-bg: #38300f;
+    --tone-wait-fg: #e3b95c;
+    --tone-danger-bg: #3d1f1b;
+    --tone-danger-fg: #ee9b8f;
+    --tone-neutral-bg: #222d29;
+    --tone-neutral-fg: #a8b6b1;
+
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 8px rgb(0 0 0 / 0.3);
+    --shadow-2: 0 4px 16px rgb(0 0 0 / 0.45);
+  }
+}

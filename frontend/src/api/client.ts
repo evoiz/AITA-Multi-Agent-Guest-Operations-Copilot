@@ -23,6 +23,34 @@ export type CaseStatus =
 
 export type RiskLevel = 'low' | 'normal' | 'high' | 'critical'
 
+export type Channel = 'app' | 'email' | 'sms' | 'whatsapp'
+
+export type Intent =
+  | 'wifi'
+  | 'early_check_in'
+  | 'late_check_out'
+  | 'amenity'
+  | 'emergency'
+  | 'payment'
+  | 'complaint'
+  | 'other'
+
+/** Mirrors TERMINAL_STATUSES in src/enums/case_status.py — nothing changes
+ * after these, so pollers stop. */
+export const TERMINAL_STATUSES: ReadonlySet<CaseStatus> = new Set([
+  'sent_simulated',
+  'rejected',
+  'failed',
+  'timed_out',
+])
+
+/** Statuses during which agents are still producing trace events. */
+export const ACTIVE_STATUSES: ReadonlySet<CaseStatus> = new Set([
+  'received',
+  'processing',
+  'approved',
+])
+
 export interface HealthResponse {
   signal: string
   status: string
@@ -260,7 +288,7 @@ export const createCase = (body: {
 
 export const decide = (
   id: string,
-  // No `decided_by`: the server takes it from the identity header.
+  // No `decided_by`: the server resolves it from the bearer token.
   body: { action: 'approve' | 'edit' | 'reject'; edited_response?: string },
 ) =>
   request<{ case_id: string; action: string; accepted: boolean; detail: string }>(

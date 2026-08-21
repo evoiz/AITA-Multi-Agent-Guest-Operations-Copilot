@@ -3,7 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AITA Guest Ops Copilot</title>
+    <title>Guest Ops</title>
+    <script>
+      // Apply the stored locale before the bundle loads, so an Arabic user
+      // never sees a left-to-right flash on reload.
+      try {
+        var l = localStorage.getItem('aita.locale')
+        if (l === 'ar') {
+          document.documentElement.lang = 'ar'
+          document.documentElement.dir = 'rtl'
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

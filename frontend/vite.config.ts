@@ -28,6 +28,6 @@ export default defineConfig(({ mode }) => {
         API_PATHS.map((path) => [path, { target, changeOrigin: true }]),
       ),
     },
-    build: { outDir: 'dist', sourcemap: true },
+    build: { outDir: 'dist', sourcemap: false },
   }
 })

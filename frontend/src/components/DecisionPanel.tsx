@@ -28,7 +28,6 @@ export function DecisionPanel({
       const result = await decide(detail.id, {
         action,
         edited_response: action === 'edit' ? text : undefined,
-        decided_by: 'operator@dashboard',
       })
       setNote(`${result.detail}. The workflow is applying it now.`)
       setEditing(false)

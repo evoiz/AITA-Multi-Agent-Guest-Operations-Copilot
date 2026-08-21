@@ -127,12 +127,38 @@ export class ApiError extends Error {
   }
 }
 
+const IDENTITY_KEY = 'aita.operatorEmail'
+
+/**
+ * Who the dashboard is acting as.
+ *
+ * Sent on every request as `X-User-Email`. The server resolves it against the
+ * `users` table — this identifies an operator, it does not authenticate one
+ * (see src/routes/dependencies.py). It is what makes an approval attributable
+ * to a person instead of to a hardcoded string.
+ */
+let operatorEmail: string | null = localStorage.getItem(IDENTITY_KEY)
+
+export const getOperatorEmail = () => operatorEmail
+
+export function setOperatorEmail(email: string | null): void {
+  operatorEmail = email
+  if (email) localStorage.setItem(IDENTITY_KEY, email)
+  else localStorage.removeItem(IDENTITY_KEY)
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(operatorEmail ? { 'X-User-Email': operatorEmail } : {}),
+      ...(init?.headers ?? {}),
+    },
   })
   if (!response.ok) throw await toApiError(response)
+  // 204 No Content: nothing to parse.
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -180,9 +206,127 @@ export const createCase = (body: {
 
 export const decide = (
   id: string,
-  body: { action: 'approve' | 'edit' | 'reject'; edited_response?: string; decided_by?: string },
+  // No `decided_by`: the server takes it from the identity header.
+  body: { action: 'approve' | 'edit' | 'reject'; edited_response?: string },
 ) =>
   request<{ case_id: string; action: string; accepted: boolean; detail: string }>(
     `/api/cases/${id}/decision`,
     { method: 'POST', body: JSON.stringify(body) },
   )
+
+
+// ------------------------------------------------------------------- admin
+
+export type UserRole = 'viewer' | 'operator' | 'admin'
+
+export interface Operator {
+  id: string
+  email: string
+  display_name: string
+  role: UserRole
+  is_active: boolean
+  created_at: string | null
+}
+
+export interface Company {
+  id: string
+  name: string
+}
+
+export interface PropertyRecord {
+  id: string
+  company_id: string
+  name: string
+  address: string
+  timezone: string
+  policy_count: number
+}
+
+export interface PolicyRecord {
+  id: string
+  property_id: string
+  topic: string
+  title: string
+  content: string
+  structured_value: Record<string, unknown> | null
+  requires_manager_approval: boolean
+}
+
+export interface ReservationRecord {
+  id: string
+  property_id: string
+  property_name: string
+  guest_name: string
+  guest_email: string
+  check_in: string | null
+  check_out: string | null
+  status: string
+}
+
+const admin = '/api/admin'
+
+export const listCompanies = () => request<Company[]>(`${admin}/companies`)
+export const createCompany = (body: { name: string }) =>
+  request<Company>(`${admin}/companies`, { method: 'POST', body: JSON.stringify(body) })
+
+export const listProperties = () => request<PropertyRecord[]>(`${admin}/properties`)
+export const createProperty = (body: {
+  company_id: string
+  name: string
+  address?: string
+  timezone?: string
+}) =>
+  request<PropertyRecord>(`${admin}/properties`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+
+export const listPolicies = (propertyId: string) =>
+  request<PolicyRecord[]>(`${admin}/properties/${propertyId}/policies`)
+export const createPolicy = (body: {
+  property_id: string
+  topic: string
+  title: string
+  content?: string
+  structured_value?: Record<string, unknown> | null
+  requires_manager_approval?: boolean
+}) =>
+  request<PolicyRecord>(`${admin}/policies`, { method: 'POST', body: JSON.stringify(body) })
+export const updatePolicy = (id: string, body: Partial<Omit<PolicyRecord, 'id' | 'property_id'>>) =>
+  request<PolicyRecord>(`${admin}/policies/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+export const deletePolicy = (id: string) =>
+  request<void>(`${admin}/policies/${id}`, { method: 'DELETE' })
+
+export const listAdminReservations = () =>
+  request<ReservationRecord[]>(`${admin}/reservations`)
+export const createReservation = (body: {
+  property_id: string
+  guest_name: string
+  guest_email?: string
+  check_in: string
+  check_out: string
+}) =>
+  request<ReservationRecord>(`${admin}/reservations`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+export const cancelReservation = (id: string) =>
+  request<ReservationRecord>(`${admin}/reservations/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'cancelled' }),
+  })
+
+export const listUsers = (activeOnly = false) =>
+  request<Operator[]>(`${admin}/users${activeOnly ? '?active_only=true' : ''}`)
+export const createUser = (body: {
+  email: string
+  display_name?: string
+  role: UserRole
+}) => request<Operator>(`${admin}/users`, { method: 'POST', body: JSON.stringify(body) })
+export const updateUser = (
+  id: string,
+  body: { role?: UserRole; is_active?: boolean; display_name?: string },
+) => request<Operator>(`${admin}/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) })

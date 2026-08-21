@@ -117,6 +117,70 @@ Ingestion now refuses to restart a case in a terminal state
 (`TERMINAL_STATUSES`), making re-processing an explicit operation rather than
 an accident of at-least-once delivery.
 
+## 3c. Onboarding, identity, and a bug the hardcoded allowlist was hiding
+
+The system could run a case but not accept a new property: the only ways in
+were editing `scripts/seed.py` or raw SQL. And nobody was anybody —
+`approval_decisions.decided_by` was free text, hardcoded to
+`'operator@dashboard'` by the dashboard, so accountability was a label rather
+than an identity.
+
+**Identity is a header, and that is stated rather than hidden.** An operator is
+named in `X-User-Email` and resolved against a `users` table. It identifies; it
+does not authenticate. The brief permits simplified auth, and the honest way to
+take that permission is to build the *shape* of the real thing — one dependency,
+role checks at the edge and re-checked in the controller that owns the state
+machine — so production swaps one function for JWT verification and nothing else
+moves. `ADMIN_API_KEY` exists as an optional second factor for any deployment
+that is reachable, and is off by default so the demo needs no setup.
+
+The change with real security value is smaller and easier to miss: `decided_by`
+**left the request body**. A caller used to be able to attribute a decision to
+anyone by typing a name, and now the field is rejected outright. That is the
+"no trust in model-generated ids" principle turned on the client.
+
+**Attribution keeps two columns, deliberately.** `decided_by_user_id` is a
+foreign key so "everything Karim approved" is a join; `decided_by` is the email
+captured at decision time and never updated. An audit record must not change
+meaning because someone was later renamed or deactivated, and a foreign key
+alone cannot promise that.
+
+**Deletes are mostly absent, and that is the decision.** `companies`,
+`properties` and `reservations` root `ON DELETE CASCADE` chains that reach
+`agent_runs` and `agent_events`. Exposing DELETE would let one call erase the
+audit trail of every case on a property, silently. A reservation is cancelled, a
+user is deactivated, and only policies — which nothing references — are truly
+removed.
+
+**Policy topics became data, which fixed a bug.** The agents used to filter
+requested topics against a hardcoded `ALLOWED_TOPICS` set that was duplicated
+in three places, so adding a usable topic meant three edits and a deploy. The
+vocabulary is now derived from the policies on file and handed to the agents as
+*input data* rather than a mutated prompt — a policy created through the API is
+usable on the next case. Verified live: a `ski_storage` policy on a property
+created minutes earlier was chosen by the Orchestrator, cited by the Policy
+agent, and quoted in the reply, with zero repair attempts.
+
+Removing that allowlist also removed a genuine defect. The tool ended with
+`get_policies(property_id, requested or None)`, and when *every* requested
+topic was filtered out `requested` was `[]`, so `None` was passed and the query
+returned **every policy for the property**. Asking about something unknown
+silently widened the question instead of answering it — and could drag in
+`early_check_in`, setting `requires_manager_approval` on a case that had nothing
+to do with it. `tests/agents/test_tools.py` now pins the opposite behaviour.
+
+**Two schema guards exist only because CRUD does.** `UNIQUE(property_id, topic)`
+— without it an operator could create two conflicting `check_in` rules and hand
+the Policy agent contradictory grounding, which the seed used to prevent by
+being the only writer. And `CHECK(check_out > check_in)`, because an inverted
+stay produces reservation context that means nothing.
+
+**What is still missing.** Guests are not entities: `guest_name` and
+`guest_email` remain denormalized on the reservation, so two bookings by the
+same person are unrelated rows and repeat-guest history is structurally
+impossible. That was a deliberate scope call — the agents never needed it — and
+it is the next schema change if guest history matters.
+
 ## 4. Deterministic rules are separated from model judgment — in both directions
 
 Two pure-function gates sandwich the agents (`src/services/rules.py`):
@@ -199,9 +263,9 @@ per stage — negligible for messages of this size, and it buys durability.
    each model needs its own live-eval run before it is trusted. A per-agent
    model override (a cheap model for classification, a stronger one for
    drafting) is a two-line change in `src/agents/model.py` and is not done.
-3. **`ALLOWED_TOPICS` is a hardcoded allowlist.** Adding a policy topic means
-   editing `src/agents/tools.py`. It should be derived from the database once
-   topics are managed as data.
+3. **Guests are not entities.** Name and email are denormalized onto the
+   reservation, so the same person across two bookings is two unrelated rows.
+   Repeat-guest history needs a `guests` table and a foreign key — see §3c.
 4. **The Review agent is one model call.** For higher stakes I would run it as
    a small panel (grounding, safety, tone) and require agreement — the gate
    already treats it as advisory, so this is a drop-in change.

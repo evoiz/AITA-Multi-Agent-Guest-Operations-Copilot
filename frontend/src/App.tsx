@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { health, type HealthResponse } from './api/client'
+import { AdminPanel } from './components/AdminPanel'
 import { CaseList } from './components/CaseList'
 import { CaseDetailView } from './components/CaseDetail'
 import { NewCaseForm } from './components/NewCaseForm'
+import { UserSwitcher } from './components/UserSwitcher'
+
+type View = 'cases' | 'admin'
 
 export default function App() {
   const [status, setStatus] = useState<HealthResponse | null>(null)
   const [offline, setOffline] = useState(false)
+  const [view, setView] = useState<View>('cases')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // Bumping this re-runs the list's fetch: after ingesting or deciding, the
-  // operator should not wait for the next poll tick to see the change.
+  // Bumping this re-runs the list's fetch: after ingesting, deciding, or
+  // changing reference data, the operator should not wait for a poll tick.
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
@@ -23,6 +28,7 @@ export default function App() {
       <header className="app-head">
         <h1>AITA Guest Ops Copilot</h1>
         <div className="badges">
+          <UserSwitcher onChange={refresh} />
           {offline ? (
             <span className="chip tone-danger">API unreachable</span>
           ) : status ? (
@@ -48,6 +54,21 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="tabs">
+        <button
+          className={`tab ${view === 'cases' ? 'is-active' : ''}`}
+          onClick={() => setView('cases')}
+        >
+          Cases
+        </button>
+        <button
+          className={`tab ${view === 'admin' ? 'is-active' : ''}`}
+          onClick={() => setView('admin')}
+        >
+          Onboarding
+        </button>
+      </nav>
+
       {offline && (
         <p className="state state-error">
           The API is not answering. Start it with <code>make api</code>, then reload.
@@ -61,23 +82,36 @@ export default function App() {
         </p>
       )}
 
-      <NewCaseForm
-        onCreated={(id) => {
-          setSelectedId(id)
-          refresh()
-        }}
-      />
+      {view === 'admin' ? (
+        <AdminPanel onDataChanged={refresh} />
+      ) : (
+        <>
+          <NewCaseForm
+            key={refreshKey}
+            onCreated={(id) => {
+              setSelectedId(id)
+              refresh()
+            }}
+          />
 
-      <div className="layout">
-        <CaseList selectedId={selectedId} onSelect={setSelectedId} refreshKey={refreshKey} />
-        <div className="detail-column">
-          {selectedId ? (
-            <CaseDetailView caseId={selectedId} onChanged={refresh} />
-          ) : (
-            <p className="state">Select a case to see its context, response and trace.</p>
-          )}
-        </div>
-      </div>
+          <div className="layout">
+            <CaseList
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              refreshKey={refreshKey}
+            />
+            <div className="detail-column">
+              {selectedId ? (
+                <CaseDetailView caseId={selectedId} onChanged={refresh} />
+              ) : (
+                <p className="state">
+                  Select a case to see its context, response and trace.
+                </p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </main>
   )
 }

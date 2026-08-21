@@ -56,7 +56,7 @@ Temporal CLI: `brew install temporal` (or see temporal.io/setup).
 ### Tests
 
 ```bash
-make check        # every offline check: 86 tests, no API key, no network, no server
+make check        # every offline check: 146 tests, no API key, no network, no server
 make check-all    # also the Temporal workflow tests (downloads a test server once)
 make evals        # just the scenario evaluations + failure paths
 make live         # the scenarios against a real model (needs a key, see below)
@@ -64,8 +64,13 @@ make live         # the scenarios against a real model (needs a key, see below)
 
 ### Trying it out
 
-The dashboard's **Simulate an inbound guest message** panel has one button per
-required scenario. Click one, watch the case appear, open it to see the
+The dashboard has two tabs. **Cases** is the operator queue; **Onboarding** is
+where properties, policies, reservations and operators are created. The
+"acting as" picker in the header chooses which seeded operator you are, so role
+enforcement is visible: as the viewer, the decision buttons stop working.
+
+On the Cases tab, the **Simulate an inbound guest message** panel has one button
+per required scenario. Click one, watch the case appear, open it to see the
 reservation context, the proposed response, the escalation reason and the full
 agent/tool trace, then approve, edit or reject it.
 
@@ -100,7 +105,7 @@ flowchart TB
         GATE["decision gate<br/>(deterministic rules)"]
     end
 
-    DB[("PostgreSQL<br/>10 tables · full audit trail")]
+    DB[("PostgreSQL<br/>11 tables · full audit trail")]
 
     UI -->|"POST /api/cases (idempotent)"| R
     UI -->|"POST /api/cases/{id}/decision"| R
@@ -177,8 +182,8 @@ This boundary is the core of the design (`src/services/rules.py`):
 
 ### Data model
 
-Ten tables (`src/stores/database/models.py`), one Alembic migration, idempotent
-seed: `companies`, `properties`, `property_policies`, `reservations`,
+Eleven tables (`src/stores/database/models.py`), two Alembic migrations,
+idempotent seed: `companies`, `properties`, `property_policies`, `reservations`,
 `guest_messages` (**the case**), `agent_runs`, `agent_events`, `escalations`,
 `approval_decisions`, `simulated_outbound_messages`.
 
@@ -196,10 +201,79 @@ decision trace for a case is one indexed query — that is what
 | `GET` | `/api/cases/{id}` | case, reservation context, response, escalation, outbound |
 | `GET` | `/api/cases/{id}/trace` | every agent run with its tool calls and validated output |
 | `POST` | `/api/cases/{id}/decision` | approve / edit / reject → signals the workflow |
-| `GET` | `/api/reservations` | seeded reservations, for the dashboard form |
+| `GET` | `/api/reservations` | reservations, for the dashboard form |
 
 Approving is what triggers the simulated send, inside the workflow — there is
 no separate send endpoint, so one component owns the state machine.
+
+### Onboarding: adding properties, policies, reservations and operators
+
+Eighteen further endpoints under `/api/admin`, each requiring an identified
+operator with the `admin` role:
+
+| Entity | Create | Read | Update | Delete |
+| --- | --- | --- | --- | --- |
+| companies | ✓ | ✓ | ✓ | — |
+| properties | ✓ | ✓ | ✓ | — |
+| policies | ✓ | ✓ | ✓ | **✓** |
+| reservations | ✓ | ✓ | ✓ (incl. `status: cancelled`) | — |
+| users | ✓ | ✓ | ✓ (role, active) | — |
+
+**Why most deletes are missing.** `companies`, `properties` and `reservations`
+are the roots of `ON DELETE CASCADE` chains that run through `guest_messages`
+into `agent_runs` and `agent_events`. Deleting a property would silently erase
+the audit trail of every case ever filed against it. So a reservation is
+cancelled, an operator is deactivated, and only a policy — which nothing
+references — is truly deleted.
+
+**Adding a policy topic is a data change, not a deploy.** The agents derive
+their topic vocabulary from the policies on file
+(`CatalogRepository.list_topics`) and receive it as *input data*, not as a
+mutated prompt. Create a policy whose topic appears nowhere in the codebase and
+the next case can use it. Verified live against Cohere: a `ski_storage` policy
+created through the API was chosen by the Orchestrator, confirmed by the Policy
+agent with its real `source_policy_id`, and quoted in the reply — with zero
+repair attempts. `tests/evals/test_scenarios.py` pins that end to end.
+
+Two schema guards exist only because this API does: `UNIQUE(property_id, topic)`
+(two conflicting `check_in` rules would hand the Policy agent contradictory
+grounding, so the second one is a 409) and `CHECK(check_out > check_in)`.
+
+### Identity: who is acting
+
+An operator is named in an `X-User-Email` header, resolved against the `users`
+table by one dependency in [src/routes/dependencies.py](src/routes/dependencies.py).
+
+**This identifies; it does not authenticate.** Anyone who knows an operator's
+email can act as them. That is the assignment's permitted simplification, made
+explicit rather than hidden, and it is deliberately the *single* place real
+authentication plugs in: in production that function verifies a Supabase JWT
+and reads email, role and `company_id` from the token's claims. Every call site
+and every role check stays as it is.
+
+Two things it buys today:
+
+- **Attribution is an identity.** `approval_decisions` stores both
+  `decided_by_user_id` (a foreign key, so "everything Karim approved" is a
+  join) and `decided_by` (the email captured at decision time and never
+  updated, so the audit record cannot change meaning when a user is renamed or
+  deactivated).
+- **A client can no longer claim to be anyone.** `decided_by` used to be a
+  string in the request body; sending it now is rejected outright — the same
+  rule the agent tools apply to model-supplied ids, applied to the caller.
+
+| Role | May |
+| --- | --- |
+| `viewer` | read cases and traces |
+| `operator` | also settle a case (approve / edit / reject) |
+| `admin` | also change reference data and manage operators |
+
+Un-identified requests to the *case* endpoints still work and are attributed to
+a seeded `system@local` operator — the MVP's open posture, but named rather
+than anonymous. The admin endpoints refuse to act without a person. Set
+`ADMIN_API_KEY` to additionally require an `X-Admin-Key` header on those
+routes; it is empty by default so the local demo needs no setup, and it is the
+first thing to set for any deployment someone else can reach.
 
 ---
 
@@ -252,7 +326,7 @@ for the failure-path tests.
 
 ## Testing
 
-86 offline tests (`make check`), no key, no network, no server — 91 with the Temporal suite (`make check-all`):
+146 offline tests (`make check`), no key, no network, no server — 151 with the Temporal suite (`make check-all`):
 
 | Suite | What it protects |
 | --- | --- |
@@ -262,6 +336,9 @@ for the failure-path tests.
 | `tests/evals/test_scenarios.py` | the three required scenarios, asserted on behaviour and structure, never wording |
 | `tests/evals/test_failure_paths.py` | malformed agent output and a model timeout: case failed, nothing sent, transient errors still propagate to Temporal |
 | `tests/temporal/test_workflow.py` | workflow logic with mocked activities: happy path, safety short-circuit, rejection, time-skipped 24 h timeout, retry count |
+| `tests/api/test_admin_api.py` | onboarding CRUD, the duplicate-topic 409, inverted dates, role enforcement (401/403), and that no delete exists where it would erase an audit trail |
+| `tests/api/test_identity.py` | identity resolution, role gates on settling a case, attribution as an id plus an email snapshot, and a client's attempt to claim an identity in the body |
+| `tests/agents/test_tools.py` | the tools never widen a request, the property comes from the case and not the model, and adding a policy extends the agents' vocabulary |
 | `tests/agents/test_model_boundary.py` | which model gets built and what the agents are given — including the capability gate that keeps live mode working, and JSON extraction from fenced/prose-wrapped replies |
 | `tests/evals/test_scenarios_live.py` | the same behavioural assertions against a real model (`-m live`) |
 
@@ -283,8 +360,10 @@ All three live evals pass against Cohere `command-a-plus-05-2026` in ~41 s.
 - **Structured outputs validated before use** — every agent output is parsed
   into a Pydantic model with `extra="forbid"`; a failure raises and is recorded
   as a `validation_error` event. Raw model text never reaches business logic.
-- **No trust in model-generated identifiers** — agent tools take the
-  reservation and property from the *case row*, not from the model. The Policy
+- **No trust in client- or model-supplied identity** — agent tools take the
+  reservation and property from the *case row*, not from the model, and the
+  operator behind a decision comes from the request's identity, not from a
+  name in the body. The Policy
   tool also filters topics against an allowlist and reports what it ignored.
   The API validates the caller's `reservation_id` before starting anything.
 - **No autonomous financial or high-risk decisions** — payment keywords escalate
@@ -302,7 +381,8 @@ All three live evals pass against Cohere `command-a-plus-05-2026` in ~41 s.
 
 ### Authentication in production (simplified in this MVP)
 
-The MVP has no auth: any caller can list cases. In production, with Supabase:
+The MVP has roles and real operator identities but no authentication — see
+*Identity* above for exactly what that means. In production, with Supabase:
 
 1. **Supabase Auth** issues the operator's JWT. FastAPI verifies it (JWKS,
    `aud`/`exp`) in a dependency that replaces today's implicit trust and

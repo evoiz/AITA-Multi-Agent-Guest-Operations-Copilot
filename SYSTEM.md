@@ -18,6 +18,7 @@
 9. [Idempotency: four layers](#9-idempotency-four-layers)
 10. [Data model](#10-data-model)
 11. [The API](#11-the-api)
+11b. [Onboarding: adding properties, policies, reservations and people](#11b-onboarding-how-new-properties-policies-reservations-and-people-are-added)
 12. [The dashboard](#12-the-dashboard)
 13. [Tests and evaluations](#13-tests-and-evaluations)
 14. [Security and production](#14-security-and-production)
@@ -113,7 +114,7 @@ flowchart TB
         DEF --> TOOL
     end
 
-    DB[("PostgreSQL<br/>10 tables")]
+    DB[("PostgreSQL<br/>11 tables")]
 
     UI -->|"POST /api/cases"| RT
     UI -->|"POST /api/cases/{id}/decision"| RT
@@ -325,7 +326,7 @@ class PolicyFindings(_Strict):
 
 This agent is the heart of grounding. Every fact carries its `source_policy_id`, so any sentence in the final reply can be traced back to a row in `property_policies`. And crucially, the `missing` list makes "we don't have that on file" an **explicit output** instead of a guessed-at typical value.
 
-The tool filters topics against an allowlist (`ALLOWED_TOPICS`: wifi, check_in, early_check_in, check_out, pets, smoking, parking, emergency) and records what it ignored. The property comes from the case row, never from a model-supplied argument.
+The topics the agent may ask for are the ones this property actually has on file — `CatalogRepository.list_topics` — handed to it as `available_policy_topics` in its input rather than baked into a prompt (see §11b). Anything else simply matches nothing and is reported as missing. The property comes from the case row, never from a model-supplied argument.
 
 The seed data contains a deliberate case: **the second property (`prop-0002`) has no Wi-Fi policy**, so the "information is missing" path is demonstrable with real data.
 
@@ -662,7 +663,7 @@ On race behaviour: `create_or_get` catches `IntegrityError` and re-reads, so the
 
 ## 10. Data model
 
-Ten tables, one Alembic migration, an idempotent seed. See [src/stores/database/models.py](src/stores/database/models.py).
+Eleven tables, two Alembic migrations, an idempotent seed. See [src/stores/database/models.py](src/stores/database/models.py).
 
 ```mermaid
 erDiagram
@@ -837,6 +838,79 @@ One query reconstructs a case's story across the API, the worker, the agents and
 
 ---
 
+## 11b. Onboarding: how new properties, policies, reservations and people are added
+
+This is the operational answer to "we just signed a new property — now what?"
+
+```mermaid
+flowchart LR
+    A["admin identity<br/>X-User-Email"] --> CO["POST /api/admin/companies"]
+    CO --> PR["POST /api/admin/properties"]
+    PR --> PO["POST /api/admin/policies<br/>one per topic"]
+    PR --> RE["POST /api/admin/reservations"]
+    RE --> CASE["POST /api/cases<br/>a guest message"]
+    PO -.->|"list_topics()"| VOC["available_policy_topics"]
+    VOC -.->|"input data, not a prompt"| AG["Orchestrator + Policy agents"]
+    CASE --> AG
+    AG --> REPLY["a reply grounded in the new policy"]
+
+    style PO fill:#2f6f4f,color:#fff
+    style VOC fill:#4a5f7a,color:#fff
+```
+
+| To add | Endpoint | Notes |
+| --- | --- | --- |
+| a company | `POST /api/admin/companies` | owns properties; the RLS isolation key in production |
+| a property | `POST /api/admin/properties` | needs a real `company_id`; carries its own timezone |
+| a policy | `POST /api/admin/policies` | one per `(property, topic)` — a second is a 409 |
+| a reservation | `POST /api/admin/reservations` | `check_out` must be after `check_in` |
+| an operator | `POST /api/admin/users` | with a role: viewer / operator / admin |
+
+All of it is also in the dashboard's **Onboarding** tab, which is how a
+non-engineer would do it.
+
+### The property that makes this work
+
+**A policy topic is data, not code.** The agents' vocabulary comes from
+`CatalogRepository.list_topics(property_id)` — the distinct topics that
+property actually has on file — and it reaches them as a field in their input
+(`available_policy_topics`), not as a prompt that gets rewritten. So creating a
+policy on a topic that appears nowhere in the codebase makes it usable on the
+very next case.
+
+That was not always true. The tools used to filter requested topics against a
+hardcoded `ALLOWED_TOPICS` set duplicated in three files, so a new topic needed
+three edits and a deploy — and worse, when *every* requested topic was filtered
+out the query fell back to returning **every** policy for the property, quietly
+widening a narrow question. Both are fixed, and
+`tests/agents/test_tools.py` holds the line.
+
+### What cannot be added or removed this way
+
+- **Guests are not entities.** `guest_name` and `guest_email` live on the
+  reservation, so two bookings by the same person are unrelated rows. Deliberate
+  — the agents never needed guest history — and the next schema change if it
+  starts to matter.
+- **No DELETE for companies, properties or reservations.** They root
+  `ON DELETE CASCADE` chains that reach `agent_runs` and `agent_events`, so one
+  call could erase the audit trail of every case on a property. A reservation is
+  cancelled; an operator is deactivated; only a policy is truly deleted.
+
+### Who is allowed
+
+| Role | May |
+| --- | --- |
+| `viewer` | read cases and traces |
+| `operator` | also settle a case (approve / edit / reject) |
+| `admin` | also change everything above and manage operators |
+
+Identity is an `X-User-Email` header resolved against the `users` table.
+**It identifies; it does not authenticate** — see §14. Case endpoints still
+work un-identified, attributed to a seeded `system@local` operator; admin
+endpoints refuse to act without a named person.
+
+---
+
 ## 12. The dashboard
 
 React + TypeScript + Vite. No router library — `App.tsx` holds `selectedCaseId`. All traffic goes through [frontend/src/api/client.ts](frontend/src/api/client.ts) alone.
@@ -891,7 +965,7 @@ if (event.event_type === 'tool_result') {
 
 ## 13. Tests and evaluations
 
-94 tests in total: **86 with no key, no network and no server** (`make check`), 5 for the Temporal workflow, and 3 live evaluations.
+154 tests in total: **146 with no key, no network and no server** (`make check`), 5 for the Temporal workflow, and 3 live evaluations.
 
 | File | Count | What it protects |
 |---|---|---|
@@ -1069,18 +1143,18 @@ src/
 │   ├── agent_outputs.py       the five agent output contracts (extra="forbid")
 │   ├── cases.py               the API contract: requests and responses
 │   └── health.py
-├── agents/                    ← 933 lines
+├── agents/                    ← 1004 lines
 │   ├── definitions.py         five independent LlmAgents + the capability gate
 │   ├── instructions.py        instructions + the shared STRICT_JSON block
 │   ├── tools.py               DB-backed tools, closed over case_id
 │   ├── model.py               fake ↔ Gemini ↔ LiteLLM + supports_native_output_schema
 │   ├── fake_llm.py            a deterministic BaseLlm that emits real function_calls
 │   └── runner.py              validate · repair once · classify errors · record the trace
-├── services/                  ← 435 lines
+├── services/                  ← 451 lines
 │   ├── rules.py               prescreen + decision_gate (pure functions)
 │   ├── pipeline.py            stage functions — one source, two entry points
 │   └── dedup.py               the deterministic dedup key
-├── temporal/                  ← 359 lines
+├── temporal/                  ← 362 lines
 │   ├── workflows.py           GuestMessageWorkflow: timeouts, retries, the signal
 │   ├── activities.py          ten activities, thin wrappers over the pipeline
 │   ├── worker.py              python -m src.temporal.worker
@@ -1091,12 +1165,12 @@ src/
 ├── stores/database/           models · repositories · session
 └── testing/fakes.py           FakeTemporalClient
 
-frontend/src/                  ← 1407 lines
+frontend/src/                  ← 1709 lines
 ├── App.tsx                    state + health badges
 ├── api/client.ts              the only module that knows the API exists
 └── components/                CaseList · CaseDetail · DecisionPanel · TracePanel · NewCaseForm · StatusBadge
 
-tests/                         ← 1393 lines · 94 tests
+tests/                         ← 2225 lines · 154 tests
 scripts/seed.py                idempotent seed data
 alembic/                       one migration
 ```
@@ -1132,7 +1206,7 @@ Four layers, each with a database constraint behind it (section 9). The importan
 The approval timeout is a **flat 24 hours for every case, including urgent ones**. An urgent safety escalation should time out in minutes and page someone, not wait a day. It is the first item on the production plan after authentication.
 
 **Q: If I asked you to add a new policy topic right now, what would you touch?**
-A row in `property_policies` (data), then `ALLOWED_TOPICS` in `tools.py`, and the `policy_topics` vocabulary in the Orchestrator's instruction. That is itself a documented weakness: the allowlist should be derived from the database once topics are managed as data.
+Nothing in the code — one row in `property_policies`, through `POST /api/admin/policies` or the dashboard's Onboarding tab. The agents read their topic vocabulary from the policies on file and receive it as input data, so the next case can use it. It was three code edits and a deploy until §11b; the change also removed a bug where an unrecognised topic caused the query to return *every* policy for the property.
 
 **Q: What did the live run reveal that fake mode could not?**
 Three things: (1) that ADK forwards `output_schema` as `response_format` and Cohere rejects it — live mode was impossible before the capability gate; (2) that the model invents enum values and sends `null` for string fields — fixed by the instructions plus the repair attempt, taking the repair rate to zero; (3) that a settled case could be rewound by a duplicate message — a genuine idempotency gap, now closed with a test.
@@ -1141,6 +1215,6 @@ Three things: (1) that ADK forwards `output_schema` as `response_format` and Coh
 
 ## A note on engineering honesty
 
-Every number in this document is measured, not estimated: 94 tests, 86 of them keyless, 3 live evaluations passing in about 35 seconds, and zero repair attempts across the three scenarios after the instructions were tightened. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
+Every number in this document is measured, not estimated: 154 tests, 146 of them keyless, 3 live evaluations passing in about 35 seconds, and zero repair attempts across the three scenarios after the instructions were tightened. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
 
 Further reading: [README.md](README.md) for setup and architecture, [DECISIONS.md](DECISIONS.md) for trade-offs, risks and the production roadmap, [CONVENTIONS.md](CONVENTIONS.md) for the rules the code holds itself to, and [SYSTEM_AR.md](SYSTEM_AR.md) for this document in Arabic.

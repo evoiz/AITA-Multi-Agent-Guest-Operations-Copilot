@@ -1,10 +1,10 @@
 # Everything above, plus what the test suite needs.
 #
-# The suite runs with no API key, no network, and no server — so nothing here
-# is a vendor SDK except where a library ships an in-process mode that lets an
-# adapter be tested for real.
+# The default suite runs with no API key, no network, and no server: agent
+# evaluations use the deterministic FakeLlm and in-memory SQLite.
 
 -r requirements.txt
 
 httpx>=0.27,<1.0
-pytest>=8.3,<9.0
+pytest>=8.3
+pytest-asyncio>=0.24

@@ -165,8 +165,8 @@ export const en = {
     policyNeedsManager: 'Requires manager approval',
     policyNeedsManagerHint:
       'Every case touching this topic is escalated for a decision.',
-    policyAuto: 'auto-answerable',
-    policyManager: 'needs manager',
+    policyAuto: 'Auto-answerable',
+    policyManager: 'Needs manager',
     addPolicy: 'Add policy',
     deletePolicy: 'Delete',
     policiesEmpty:

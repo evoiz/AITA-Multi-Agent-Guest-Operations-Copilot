@@ -197,6 +197,7 @@ export function PoliciesSection() {
             checked={needsManager}
             onChange={(e) => setNeedsManager(e.target.checked)}
           />
+          <span>{m.admin.policyNeedsManager}</span>
           <span className="muted">{m.admin.policyNeedsManagerHint}</span>
         </label>
         <div className="form-actions">

@@ -140,7 +140,12 @@ textarea.input {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: var(--space-3);
-  align-items: end;
+  /* Labels align across the row even when one field carries a hint. */
+  align-items: start;
+}
+.form-grid > .form-actions {
+  align-self: end;
+  padding-block-end: 1px;
 }
 .form-actions {
   display: flex;

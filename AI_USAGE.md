@@ -41,10 +41,13 @@ records what was used, where, and how the output was checked.
    code would have surfaced it. Then the first live case exposed two more
    things a fake model cannot: the Orchestrator inventing enum values, and a
    `null` sent for a string field. Both are fixed (instructions plus a repair
-   attempt) and the repair rate is now zero. And re-sending an identical
+   attempt) and malformed-JSON repairs went to zero — though a later run
+   still needed one repair when the Review agent returned an empty response, a
+   reminder that the retry is insurance and not decoration. And re-sending an
+   identical
    message revealed that a settled case could be rewound — a genuine
    idempotency gap, now closed with a test.
-5. **Tests as the check on generated code.** 86 offline tests, including a
+5. **Tests as the check on generated code.** 141 keyless tests, including a
    32-case matrix over the deterministic rules and an assertion that *no* input
    combination lets the gate auto-send. Where a generated test was weak — the
    first version of the rejection workflow test reached into Temporal
@@ -73,7 +76,8 @@ records what was used, where, and how the output was checked.
 
 The architectural judgments: ADK replacing the scaffold's provider layer,
 Temporal owning the handoffs instead of ADK auto-transfer, the two deterministic
-gates around the model, the three-layer idempotency design, and the decision
+gates around the model, the four-layer idempotency design, treating policy
+topics as data rather than code, and the decision
 that the Review agent only recommends while code decides. Those are the parts
 this submission would be defended on, and they were chosen, not accepted.
 

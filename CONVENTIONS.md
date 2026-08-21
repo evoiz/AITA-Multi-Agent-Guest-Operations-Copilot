@@ -34,6 +34,39 @@ company's money depends on belongs here:
 If you find yourself asking a model to enforce a rule, put the rule here and
 let the model draft prose around it.
 
+## Identity identifies; it does not authenticate
+
+- All of it goes through `src/routes/dependencies.py`. **Never read
+  `X-User-Email` anywhere else**, and never infer the actor from a request
+  body: `decided_by` used to live there and was removed for exactly that
+  reason. That one function is the seam real authentication replaces, so
+  keeping it the only reader is what makes the swap a one-file change.
+- **Roles are enforced at the edge and re-checked where the decision is made.**
+  The edge blocks the request; the controller re-checks because it is the layer
+  that knows this call settles a case. Both, not either.
+- **Audit records keep a foreign key *and* a snapshot.** `decided_by_user_id`
+  is the identity; `decided_by` is the email captured at the time and never
+  updated. A record of what someone did must not change meaning when they are
+  renamed or deactivated.
+
+## Reference data
+
+- **No DELETE endpoint where `ON DELETE CASCADE` reaches `agent_runs` or
+  `agent_events`.** Deleting a property would erase the audit trail of every
+  case filed against it. Cancel a reservation, deactivate a user, and if you
+  genuinely need a delete, break the cascade first.
+- **Policy topics are data, not code.** There is no hardcoded allowlist: the
+  vocabulary comes from `CatalogRepository.list_topics` and reaches the agents
+  as a field in their **input**, never as a rewritten prompt. Adding a topic is
+  a row, not a deploy.
+- **Never pass `None` as a filter fallback.** `get_policies(property_id, None)`
+  returns everything, so an empty filter list used to turn "tell me about this
+  one topic" into "give me every rule you have". That was a real bug;
+  `tests/agents/test_tools.py` keeps it fixed.
+- Uniqueness that the agents depend on lives in the database:
+  `UNIQUE(property_id, topic)` exists so the Policy agent can never be handed
+  two conflicting rules for one topic.
+
 ## Agents
 
 - Each agent is a separately defined `LlmAgent` with its own instruction, tools

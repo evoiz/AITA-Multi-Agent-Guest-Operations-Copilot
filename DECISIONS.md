@@ -85,9 +85,11 @@ names (`"reservation_agent"`, `"wifi_agent"`) instead of the four allowed
 literals, and the Reservation Context agent sent `notes: null` for a string
 field. Both were recovered by a single retry carrying the validation error
 back to the model. Tightening the instructions afterwards — naming the allowed
-literals verbatim and forbidding `null` — brought the repair rate to **zero
-across all three scenarios**, so the retry is now insurance rather than a
-crutch. Both attempts are recorded in the trace either way.
+literals verbatim and forbidding `null` — brought malformed-JSON repairs to
+**zero across all three scenarios**. A later run still needed one repair, for a
+different reason: the Review agent returned an *empty* response. That is what
+the retry is insurance for, and it is why the mechanism stays even though the
+original failure mode is gone. Both attempts are recorded in the trace.
 
 **3. Provider failures are classified.** A rate limit is not a broken output
 contract. `runner.py` maps transient litellm errors to `ModelTransientError`,
@@ -256,8 +258,9 @@ per stage — negligible for messages of this size, and it buys durability.
    The evals therefore prove *the machinery and the rules*, plus live evals for
    model behaviour. Deliberate: it is what makes them deterministic.
 2. **Live model behaviour is verified on one model.** Cohere
-   `command-a-plus-05-2026` passes all three live evals with zero repair
-   attempts, and its tool calling is reliable (contrary to the reputation of
+   `command-a-plus-05-2026` passes all three live evals, usually with zero
+   repairs (one run needed a single retry after an empty response), and its
+   tool calling is reliable (contrary to the reputation of
    LiteLLM+Cohere). An older Cohere model, `command-a-03-2025`, wraps its JSON
    in markdown fences — handled by the runner's extraction, but a reminder that
    each model needs its own live-eval run before it is trusted. A per-agent

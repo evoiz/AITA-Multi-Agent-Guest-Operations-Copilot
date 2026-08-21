@@ -419,7 +419,7 @@ REPAIR_PROMPT = (
 )
 ```
 
-Tightening the instructions afterwards (naming the allowed literals verbatim, forbidding `null`) brought the **repair rate to zero** across all three scenarios. The retry is now insurance rather than a crutch, and both attempts appear in the trace either way.
+Tightening the instructions afterwards (naming the allowed literals verbatim, forbidding `null`) brought malformed-JSON repairs to **zero** across all three scenarios. A later run still needed one repair — the Review agent returned an *empty* response, a different failure mode — which is precisely what the retry is insurance for. Both attempts appear in the trace either way.
 
 ### 6.4 Tolerant JSON extraction
 
@@ -965,7 +965,7 @@ if (event.event_type === 'tool_result') {
 
 ## 13. Tests and evaluations
 
-154 tests in total: **146 with no key, no network and no server** (`make check`), 5 for the Temporal workflow, and 3 live evaluations.
+149 tests in total: **141 with no key, no network and no server** (`make check`), 5 more for the Temporal workflow (`make check-all`, which downloads a test server), and 3 live evaluations against a real model.
 
 | File | Count | What it protects |
 |---|---|---|
@@ -1170,7 +1170,7 @@ frontend/src/                  ← 1709 lines
 ├── api/client.ts              the only module that knows the API exists
 └── components/                CaseList · CaseDetail · DecisionPanel · TracePanel · NewCaseForm · StatusBadge
 
-tests/                         ← 2225 lines · 154 tests
+tests/                         ← 2225 lines · 149 tests
 scripts/seed.py                idempotent seed data
 alembic/                       one migration
 ```
@@ -1209,12 +1209,12 @@ The approval timeout is a **flat 24 hours for every case, including urgent ones*
 Nothing in the code — one row in `property_policies`, through `POST /api/admin/policies` or the dashboard's Onboarding tab. The agents read their topic vocabulary from the policies on file and receive it as input data, so the next case can use it. It was three code edits and a deploy until §11b; the change also removed a bug where an unrecognised topic caused the query to return *every* policy for the property.
 
 **Q: What did the live run reveal that fake mode could not?**
-Three things: (1) that ADK forwards `output_schema` as `response_format` and Cohere rejects it — live mode was impossible before the capability gate; (2) that the model invents enum values and sends `null` for string fields — fixed by the instructions plus the repair attempt, taking the repair rate to zero; (3) that a settled case could be rewound by a duplicate message — a genuine idempotency gap, now closed with a test.
+Three things: (1) that ADK forwards `output_schema` as `response_format` and Cohere rejects it — live mode was impossible before the capability gate; (2) that the model invents enum values and sends `null` for string fields — fixed by the instructions, after which malformed-JSON repairs stopped (a later run still needed one retry after an empty response, which is what the mechanism is for); (3) that a settled case could be rewound by a duplicate message — a genuine idempotency gap, now closed with a test.
 
 ---
 
 ## A note on engineering honesty
 
-Every number in this document is measured, not estimated: 154 tests, 146 of them keyless, 3 live evaluations passing in about 35 seconds, and zero repair attempts across the three scenarios after the instructions were tightened. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
+Every number in this document is measured, not estimated: 149 tests, 141 of them runnable with no key, no network and no server, 3 live evaluations passing in about 35 seconds, and — in the run recorded here — one repair attempt across the three scenarios, after an empty model response. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
 
 Further reading: [README.md](README.md) for setup and architecture, [DECISIONS.md](DECISIONS.md) for trade-offs, risks and the production roadmap, [CONVENTIONS.md](CONVENTIONS.md) for the rules the code holds itself to, and [SYSTEM_AR.md](SYSTEM_AR.md) for this document in Arabic.

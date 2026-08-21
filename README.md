@@ -56,7 +56,7 @@ Temporal CLI: `brew install temporal` (or see temporal.io/setup).
 ### Tests
 
 ```bash
-make check        # every offline check: 146 tests, no API key, no network, no server
+make check        # every offline check: 141 tests, no API key, no network, no server
 make check-all    # also the Temporal workflow tests (downloads a test server once)
 make evals        # just the scenario evaluations + failure paths
 make live         # the scenarios against a real model (needs a key, see below)
@@ -326,7 +326,7 @@ for the failure-path tests.
 
 ## Testing
 
-146 offline tests (`make check`), no key, no network, no server — 151 with the Temporal suite (`make check-all`):
+141 tests run with no key, no network and no server (`make check`); 146 with the Temporal suite (`make check-all`), and 3 more against a real model (`make live`):
 
 | Suite | What it protects |
 | --- | --- |

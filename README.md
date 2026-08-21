@@ -346,3 +346,9 @@ scripts/seed.py    idempotent synthetic data
 
 See **DECISIONS.md** for the architectural trade-offs, known gaps and the
 production roadmap, and **AI_USAGE.md** for how this was built.
+
+**[SYSTEM_AR.md](SYSTEM_AR.md) — شرح النظام بالتفصيل بالعربية**: a full Arabic
+walkthrough of every part of the system, with 13 diagrams (architecture, the
+agent pipeline as a sequence diagram, the case state machine, the decision
+gate, the ER model, the idempotency layers) plus a section answering the
+technical-review questions.

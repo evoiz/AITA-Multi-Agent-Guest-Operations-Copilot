@@ -255,6 +255,21 @@ def test_creating_a_reservation(admin_client):
     assert response.json()["status"] == "confirmed"
 
 
+def test_listing_reservations_returns_the_full_admin_shape(admin_client):
+    """The admin list must carry the full record (property_id, guest_email),
+    not the new-case-form summary — the edit form is built from it."""
+    created = admin_client.post(
+        "/api/admin/reservations", json=_reservation_payload()
+    ).json()
+
+    response = admin_client.get("/api/admin/reservations")
+
+    assert response.status_code == 200
+    row = next(r for r in response.json() if r["id"] == created["id"])
+    assert row["property_id"] == created["property_id"]
+    assert row["guest_email"] == created["guest_email"]
+
+
 def test_an_inverted_stay_is_rejected(admin_client):
     response = admin_client.post(
         "/api/admin/reservations",

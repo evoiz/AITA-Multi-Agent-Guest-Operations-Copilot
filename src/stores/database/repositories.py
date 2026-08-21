@@ -124,6 +124,16 @@ class CatalogRepository:
             for r in self.session.scalars(statement)
         ]
 
+    def list_reservations_admin(self) -> list[dict[str, Any]]:
+        """The admin view of reservations: the full record shape.
+
+        Separate from `list_reservations` on purpose: that one shapes the
+        new-case-form summary, this one carries property_id and guest_email
+        so the admin edit form can be built from it.
+        """
+        statement = select(Reservation).order_by(Reservation.check_in)
+        return [self._reservation(r) for r in self.session.scalars(statement)]
+
     # ------------------------------------------------------------- catalog reads
 
     def list_policies(self, property_id: str) -> list[dict[str, Any]]:

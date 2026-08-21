@@ -96,7 +96,7 @@ class AdminController(BaseController):
     # ---------------------------------------------------------- reservations
 
     def list_reservations(self) -> list[dict[str, Any]]:
-        return self.catalog.list_reservations()
+        return self.catalog.list_reservations_admin()
 
     def get_reservation(self, reservation_id: str) -> dict[str, Any]:
         return self._found(

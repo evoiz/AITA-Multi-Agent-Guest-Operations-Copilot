@@ -1,14 +1,14 @@
-"""ORM models.
+"""ORM models for the guest-operations domain.
 
-The example schema persists conversations, because that is what most AI
-services end up needing first — history to replay, and token usage to bill or
-budget against. Replace it with the project's real tables; keep the shape.
+Column types are portable (`String`, `Text`, `DateTime`, `JSON`) rather than
+Postgres-specific, so the test suite can run the same models on in-memory
+SQLite with no server. Status/risk columns are plain strings validated by the
+enums in `src.enums.case_status` — a DB-level enum would make every status
+addition a migration for no MVP benefit.
 
-Column types are portable (`String`, `Text`, `Integer`, `DateTime`) rather
-than Postgres-specific, so the test suite can run the same models on
-in-memory SQLite with no server. Reach for `JSONB`, `ARRAY`, or `pgvector`
-when a column genuinely needs them — and expect those tests to need a real
-database.
+Traceability: `agent_runs` and `agent_events` both carry `guest_message_id`,
+so every model call and tool call joins back to the original guest message in
+one hop.
 """
 
 from __future__ import annotations
@@ -16,7 +16,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -34,46 +43,225 @@ class Base(DeclarativeBase):
     generated — see `alembic/env.py`."""
 
 
-class Conversation(Base):
-    __tablename__ = "conversations"
+class Company(Base):
+    __tablename__ = "companies"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    title: Mapped[str | None] = mapped_column(String(255), default=None)
+    name: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, server_default=func.now()
     )
 
-    turns: Mapped[list["ChatTurn"]] = relationship(
-        back_populates="conversation",
-        cascade="all, delete-orphan",
-        order_by="ChatTurn.position",
-        lazy="selectin",
-        # selectin loads all turns in one extra query instead of one per
-        # conversation; history is always read whole.
-    )
+    properties: Mapped[list["Property"]] = relationship(back_populates="company")
 
 
-class ChatTurn(Base):
-    __tablename__ = "chat_turns"
+class Property(Base):
+    __tablename__ = "properties"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    conversation_id: Mapped[str] = mapped_column(
-        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    company_id: Mapped[str] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
     )
-    position: Mapped[int] = mapped_column(Integer)
-    """Explicit ordering. Timestamps collide at the resolution a fast
-    turn-and-reply can produce, and then history replays out of order."""
+    name: Mapped[str] = mapped_column(String(255))
+    address: Mapped[str] = mapped_column(String(512), default="")
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
 
-    role: Mapped[str] = mapped_column(String(16))
+    company: Mapped[Company] = relationship(back_populates="properties")
+    policies: Mapped[list["PropertyPolicy"]] = relationship(
+        back_populates="property", lazy="selectin"
+    )
+
+
+class PropertyPolicy(Base):
+    __tablename__ = "property_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    property_id: Mapped[str] = mapped_column(
+        ForeignKey("properties.id", ondelete="CASCADE"), index=True
+    )
+    topic: Mapped[str] = mapped_column(String(64), index=True)
+    """wifi | check_in | early_check_in | check_out | pets | smoking |
+    emergency | parking — free-form on purpose; the Policy agent filters."""
+
+    title: Mapped[str] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text, default="")
+    structured_value: Mapped[dict | None] = mapped_column(JSON, default=None)
+    """Machine-readable form of the rule (e.g. {"ssid": ..., "password": ...},
+    {"time": "15:00"}) so grounded answers quote data, not prose."""
 
-    model: Mapped[str | None] = mapped_column(String(128), default=None)
-    provider: Mapped[str | None] = mapped_column(String(64), default=None)
-    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    requires_manager_approval: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    property: Mapped[Property] = relationship(back_populates="policies")
+
+
+class Reservation(Base):
+    __tablename__ = "reservations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    property_id: Mapped[str] = mapped_column(
+        ForeignKey("properties.id", ondelete="CASCADE"), index=True
+    )
+    guest_name: Mapped[str] = mapped_column(String(255))
+    guest_email: Mapped[str] = mapped_column(String(255), default="")
+    check_in: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    check_out: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(32), default="confirmed")
+    """confirmed | checked_in | checked_out | cancelled"""
+
+    property: Mapped[Property] = relationship()
+
+
+class GuestMessage(Base):
+    """A guest message IS the case: its id is the case id everywhere —
+    API paths, workflow id (`guest-case-<id>`), traces, logs."""
+
+    __tablename__ = "guest_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    reservation_id: Mapped[str] = mapped_column(
+        ForeignKey("reservations.id", ondelete="CASCADE"), index=True
+    )
+    channel: Mapped[str] = mapped_column(String(32), default="app")
+    body: Mapped[str] = mapped_column(Text)
+
+    dedup_key: Mapped[str] = mapped_column(String(64), unique=True)
+    """sha256 of (reservation_id, normalized body, client key). The unique
+    constraint is the idempotency backstop: two racing ingests cannot both
+    insert, whatever the application layer believed."""
+
+    intent: Mapped[str | None] = mapped_column(String(64), default=None)
+    risk_level: Mapped[str] = mapped_column(String(16), default="normal")
+    status: Mapped[str] = mapped_column(String(32), default="received", index=True)
+    proposed_response: Mapped[str | None] = mapped_column(Text, default=None)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), default=None)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now, server_default=func.now()
+    )
+
+    reservation: Mapped[Reservation] = relationship()
+    runs: Mapped[list["AgentRun"]] = relationship(
+        back_populates="guest_message", order_by="AgentRun.sequence"
+    )
+    escalations: Mapped[list["Escalation"]] = relationship(
+        back_populates="guest_message", order_by="Escalation.created_at"
+    )
+    outbound: Mapped["SimulatedOutboundMessage | None"] = relationship(
+        back_populates="guest_message"
+    )
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    guest_message_id: Mapped[str] = mapped_column(
+        ForeignKey("guest_messages.id", ondelete="CASCADE"), index=True
+    )
+    agent_name: Mapped[str] = mapped_column(String(64))
+    sequence: Mapped[int] = mapped_column(Integer, default=0)
+    """Order within the case's pipeline; retries reuse the next sequence so
+    the trace shows every attempt."""
+
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    """running | succeeded | failed"""
+
+    model_mode: Mapped[str] = mapped_column(String(16), default="fake")
+    input: Mapped[dict | None] = mapped_column(JSON, default=None)
+    output: Mapped[dict | None] = mapped_column(JSON, default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+    guest_message: Mapped[GuestMessage] = relationship(back_populates="runs")
+    events: Mapped[list["AgentEvent"]] = relationship(
+        back_populates="run", order_by="AgentEvent.created_at", lazy="selectin"
+    )
+
+
+class AgentEvent(Base):
+    __tablename__ = "agent_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    agent_run_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    guest_message_id: Mapped[str] = mapped_column(
+        ForeignKey("guest_messages.id", ondelete="CASCADE"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32))
+    """llm_call | llm_response | tool_call | tool_result | validation_error"""
+
+    payload: Mapped[dict | None] = mapped_column(JSON, default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
+
+    run: Mapped[AgentRun] = relationship(back_populates="events")
+
+
+class Escalation(Base):
+    __tablename__ = "escalations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    guest_message_id: Mapped[str] = mapped_column(
+        ForeignKey("guest_messages.id", ondelete="CASCADE"), index=True
+    )
+    reason: Mapped[str] = mapped_column(Text)
+    risk_level: Mapped[str] = mapped_column(String(16), default="normal")
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    """pending | approved | rejected | expired"""
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, server_default=func.now()
     )
 
-    conversation: Mapped[Conversation] = relationship(back_populates="turns")
+    guest_message: Mapped[GuestMessage] = relationship(back_populates="escalations")
+    decisions: Mapped[list["ApprovalDecision"]] = relationship(
+        back_populates="escalation", lazy="selectin"
+    )
+
+
+class ApprovalDecision(Base):
+    __tablename__ = "approval_decisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    escalation_id: Mapped[str] = mapped_column(
+        ForeignKey("escalations.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(16))
+    """approve | edit | reject"""
+
+    edited_response: Mapped[str | None] = mapped_column(Text, default=None)
+    decided_by: Mapped[str] = mapped_column(String(255), default="operator")
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
+
+    escalation: Mapped[Escalation] = relationship(back_populates="decisions")
+
+
+class SimulatedOutboundMessage(Base):
+    """The simulated "send". The UNIQUE guest_message_id is what makes a
+    duplicate send impossible at the data layer, not merely unlikely."""
+
+    __tablename__ = "simulated_outbound_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    guest_message_id: Mapped[str] = mapped_column(
+        ForeignKey("guest_messages.id", ondelete="CASCADE"), unique=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
+
+    guest_message: Mapped[GuestMessage] = relationship(back_populates="outbound")

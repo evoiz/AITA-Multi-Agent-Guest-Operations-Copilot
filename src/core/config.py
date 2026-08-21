@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     cohere_api_key: SecretStr | None = None
 
     agent_max_output_tokens: int = Field(default=2048, gt=0)
+    agent_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    """Low by default: every agent classifies, retrieves or grounds — none of
+    them benefits from invention."""
+
+    agent_timeout_seconds: float = Field(default=75.0, gt=0)
+    """Per model call. Kept below the workflow's activity timeout so a slow
+    provider yields a clean Temporal retry rather than a killed activity."""
 
     # --------------------------------------------------------------- temporal
     temporal_address: str = "localhost:7233"

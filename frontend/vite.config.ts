@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
  * The frontend has no `.env` of its own.
  *
  * `envDir: '..'` points Vite at the repository-root `.env` — the same file the
- * API, Celery, and Compose read. Vite still only exposes variables prefixed
+ * API, the worker, and Compose read. Vite still only exposes variables prefixed
  * `VITE_` to browser code, so the API keys sitting in that file stay on the
  * server side.
  *

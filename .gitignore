@@ -31,8 +31,3 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 npm-debug.log*
-
-storage/uploads/*
-storage/results/*
-storage/temp/*
-!storage/*/.gitkeep

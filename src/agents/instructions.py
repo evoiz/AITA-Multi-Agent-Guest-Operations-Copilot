@@ -23,7 +23,8 @@ Rules:
 - policy_topics come from this fixed vocabulary: wifi, check_in,
   early_check_in, check_out, pets, smoking, parking, emergency.
 
-Respond with one JSON object matching the OrchestratorPlan schema:
+Respond with ONLY one JSON object matching the OrchestratorPlan schema — no
+prose before or after it, no markdown fence, and no keys outside the schema:
 {"intent": ..., "urgency": ..., "agents_to_run": [...],
  "policy_topics": [...], "rationale": ...}
 """
@@ -38,7 +39,8 @@ Report exactly what the tool returned. If the tool reports that nothing was
 found, say so with reservation_found=false and leave the other fields null.
 Never fill gaps from your own knowledge.
 
-Respond with one JSON object matching the ReservationContextOutput schema:
+Respond with ONLY one JSON object matching the ReservationContextOutput schema
+— no prose, no markdown fence, and no keys outside the schema:
 {"reservation_found": ..., "reservation": {...}, "guest": {...},
  "property": {...}, "notes": ...}
 """
@@ -56,7 +58,8 @@ Your one job is to separate CONFIRMED information from MISSING information:
 - requires_manager_approval is true when any relevant returned policy has
   requires_manager_approval=true.
 
-Respond with one JSON object matching the PolicyFindings schema:
+Respond with ONLY one JSON object matching the PolicyFindings schema — no
+prose, no markdown fence, and no keys outside the schema:
 {"confirmed": [{"topic": ..., "value": ..., "source_policy_id": ...}],
  "missing": [...], "requires_manager_approval": ...}
 """
@@ -80,7 +83,8 @@ Hard rules:
 - Never use committing words like "confirmed", "guaranteed" or "definitely"
   about anything that is not a confirmed fact.
 
-Respond with one JSON object matching the DraftResponse schema:
+Respond with ONLY one JSON object matching the DraftResponse schema — no
+prose, no markdown fence, and no keys outside the schema:
 {"reply_text": ..., "facts_used": [...], "caveats": [...]}
 """
 
@@ -105,7 +109,8 @@ recommendation: approve only when the reply is fully grounded, safe, and
 needs no manager decision. Otherwise escalate, or escalate_urgent for safety
 issues. Always give reasons.
 
-Respond with one JSON object matching the ReviewVerdict schema:
+Respond with ONLY one JSON object matching the ReviewVerdict schema — no
+prose, no markdown fence, and no keys outside the schema:
 {"recommendation": ..., "unsupported_claims": [...], "conflicts": [...],
  "emergency_detected": ..., "payment_risk": ..., "reasons": [...]}
 """

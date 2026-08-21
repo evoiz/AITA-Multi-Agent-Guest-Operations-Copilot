@@ -9,11 +9,8 @@ Marked `temporal` because the time-skipping test server downloads a binary on
 first use; excluded from the default `make check`, run with `make check-all`.
 """
 
-from datetime import timedelta
-
 import pytest
 from temporalio import activity
-from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker

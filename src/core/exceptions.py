@@ -1,11 +1,15 @@
 """Expected failures, named so call sites can react without string matching.
 
-The split that matters for the agent pipeline is transient vs permanent:
-`ModelTransientError` means the same call may succeed later, so it propagates
-to whatever owns the retry policy (Temporal's per-activity RetryPolicy).
-`AgentOutputInvalidError` is permanent for that attempt's output contract —
-retrying the activity gets a fresh generation, but the workflow marks it
-non-retryable after Temporal's attempts are exhausted.
+The split that matters for the agent pipeline is transient vs permanent, and
+`agents/runner.py` is where a provider failure is classified into one of them:
+
+- `ModelTransientError` — rate limit, connection failure, provider timeout.
+  The same call may succeed later, so it propagates to Temporal's per-activity
+  RetryPolicy, and the trace says "provider unavailable" rather than blaming
+  the model's output.
+- `AgentOutputInvalidError` — the output contract was broken twice (the runner
+  already retried once with a correction). Listed as non-retryable in the
+  workflow: a broken contract is a human's problem, not something to hammer.
 """
 
 from src.enums.response_signal import ResponseSignal

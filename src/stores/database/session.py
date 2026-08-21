@@ -61,7 +61,8 @@ def get_session() -> Iterator[Session]:
 def session_scope() -> Iterator[Session]:
     """One transaction, committed on success and rolled back on error.
 
-    For tasks and scripts, which have no request to hang a dependency on.
+    For Temporal activities and scripts, which have no request to hang a
+    dependency on.
     """
     session = get_session_factory()()
     try:

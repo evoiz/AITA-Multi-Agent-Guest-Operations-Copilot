@@ -27,6 +27,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
+    from src.enums.case_status import CaseStatus
     from src.temporal import activities
     from src.temporal.shared import CaseInput, HumanDecision
 
@@ -43,7 +44,11 @@ DB_RETRY = RetryPolicy(
     maximum_attempts=5,
 )
 
-AGENT_TIMEOUT = timedelta(seconds=90)
+AGENT_TIMEOUT = timedelta(seconds=120)
+"""Comfortably above the per-call model timeout (`agent_timeout_seconds`), so
+a slow provider trips its own timeout and retries cleanly instead of having
+the activity killed mid-call. A tool-using agent makes two model calls."""
+
 DB_TIMEOUT = timedelta(seconds=15)
 
 
@@ -112,9 +117,11 @@ class GuestMessageWorkflow:
             )
         except asyncio.TimeoutError:
             await db_act(
-                activities.mark_failed, "no human decision in time", "timed_out"
+                activities.mark_failed,
+                "no human decision in time",
+                CaseStatus.TIMED_OUT.value,
             )
-            return "timed_out"
+            return CaseStatus.TIMED_OUT.value
 
         decision = self._decision
         assert decision is not None

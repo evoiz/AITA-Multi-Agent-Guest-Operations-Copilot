@@ -344,11 +344,12 @@ tests/             services · stores · api · evals · temporal
 scripts/seed.py    idempotent synthetic data
 ```
 
-See **DECISIONS.md** for the architectural trade-offs, known gaps and the
-production roadmap, and **AI_USAGE.md** for how this was built.
+## Further reading
 
-**[SYSTEM_AR.md](SYSTEM_AR.md) — شرح النظام بالتفصيل بالعربية**: a full Arabic
-walkthrough of every part of the system, with 13 diagrams (architecture, the
-agent pipeline as a sequence diagram, the case state machine, the decision
-gate, the ER model, the idempotency layers) plus a section answering the
-technical-review questions.
+| Document | What it covers |
+| --- | --- |
+| **[SYSTEM.md](SYSTEM.md)** | the full system reference: architecture, a step-by-step trace of one message, every agent with its schema and tools, the model boundary, both deterministic gates, the Temporal design, the data model, and the technical-review questions answered — 13 diagrams |
+| **[SYSTEM_AR.md](SYSTEM_AR.md)** | نفس الوثيقة بالعربية — the same document in Arabic |
+| **[DECISIONS.md](DECISIONS.md)** | architectural trade-offs, what was cut and why, known risks, production roadmap |
+| **[CONVENTIONS.md](CONVENTIONS.md)** | the rules this codebase holds itself to, for anyone extending it |
+| **[AI_USAGE.md](AI_USAGE.md)** | which AI development tools were used and how their output was reviewed |

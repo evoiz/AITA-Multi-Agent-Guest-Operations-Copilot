@@ -1,6 +1,7 @@
-# AITA Guest Ops Copilot — working notes
+# AITA Guest Ops Copilot — engineering conventions
 
-Conventions this codebase holds itself to. See README.md for how to run it and
+Rules this codebase holds itself to, for anyone extending it. See README.md for
+how to run it and
 DECISIONS.md for why it is shaped this way.
 
 ## Layering

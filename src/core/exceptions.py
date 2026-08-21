@@ -45,6 +45,41 @@ class WorkflowUnavailableError(ApplicationError):
     signal = ResponseSignal.WORKFLOW_UNAVAILABLE
 
 
+class EntityNotFoundError(ApplicationError):
+    """A referenced company, property, policy, reservation or user is absent."""
+
+    signal = ResponseSignal.ENTITY_NOT_FOUND
+
+
+class EntityConflictError(ApplicationError):
+    """A uniqueness rule was violated — a second policy on the same topic for
+    one property, or a second user with the same email. The constraint is in
+    the database; this is its translation."""
+
+    signal = ResponseSignal.ENTITY_CONFLICT
+
+
+# ------------------------------------------------------------------ identity
+
+
+class IdentityRequiredError(ApplicationError):
+    """The request carries no operator identity and the endpoint needs one."""
+
+    signal = ResponseSignal.IDENTITY_REQUIRED
+
+
+class IdentityUnknownError(ApplicationError):
+    """The supplied identity does not match an active operator."""
+
+    signal = ResponseSignal.IDENTITY_UNKNOWN
+
+
+class PermissionDeniedError(ApplicationError):
+    """The operator is known but their role does not allow this action."""
+
+    signal = ResponseSignal.PERMISSION_DENIED
+
+
 # ------------------------------------------------------------------- agents
 
 

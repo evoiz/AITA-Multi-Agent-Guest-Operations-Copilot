@@ -45,6 +45,27 @@ def classify_scenario(text: str) -> str:
     return "other"
 
 
+VAGUE_TOPIC_WORDS = {"check", "time", "guest", "property", "policy", "house"}
+"""Words too generic to identify a topic. Without excluding them,
+`early_check_in` would match any message containing "check out"."""
+
+
+def _mentions(topic: str, message: str) -> bool:
+    """Does the guest's message look like it is about this topic?
+
+    Only used to notice topics the scripted scenarios do not know about — the
+    standard ones arrive as explicit `policy_topics` from the Orchestrator. A
+    topic matches when a *distinctive* word of its name appears in the
+    message, so `luggage_storage` matches "leave our luggage" while
+    `early_check_in` does not match "after we check out".
+    """
+    words = {
+        w for w in topic.split("_") if len(w) > 3 and w not in VAGUE_TOPIC_WORDS
+    }
+    lowered = message.lower()
+    return bool(words) and any(w in lowered for w in words)
+
+
 def _text_response(text: str) -> LlmResponse:
     return LlmResponse(
         content=types.Content(role="model", parts=[types.Part(text=text)])
@@ -168,10 +189,21 @@ class FakeLlm(BaseLlm):
 
     def _policy(self, scenario: str, payload: dict, tool_result: dict | None) -> LlmResponse:
         if tool_result is None:
+            available = payload.get("available_policy_topics") or []
             topics = payload.get("policy_topics") or {
                 "wifi": ["wifi"],
                 "early_check_in": ["check_in", "early_check_in"],
             }.get(scenario, ["check_in", "check_out"])
+            # Mirror a competent live model: ask only for topics the property
+            # actually has, and if the guest's subject matches an unfamiliar
+            # topic on file, look that up too.
+            if available:
+                keep = [t for t in topics if t in available]
+                keep += [
+                    t for t in available
+                    if t not in keep and _mentions(t, payload.get("guest_message", ""))
+                ]
+                topics = keep or topics
             return _function_call("get_property_policies", {"topics": topics})
 
         confirmed = []
@@ -232,6 +264,16 @@ class FakeLlm(BaseLlm):
                 "Let us know if anything does not work!",
             ]
             facts_used.append(wifi["source_policy_id"])
+        elif matched := self._matching_fact(confirmed, payload):
+            # A topic this fake was never scripted for — answer from whatever
+            # the policy actually says, the way a live model would.
+            value = self._plain(matched)
+            lines = [
+                f"Hi {guest}, thanks for asking.",
+                value,
+                "Let us know if you need anything else.",
+            ]
+            facts_used.append(matched["source_policy_id"])
         elif findings.get("missing"):
             missing = ", ".join(findings["missing"])
             lines = [
@@ -252,6 +294,25 @@ class FakeLlm(BaseLlm):
                 {"reply_text": " ".join(lines), "facts_used": facts_used, "caveats": caveats}
             )
         )
+
+    @staticmethod
+    def _matching_fact(confirmed: dict, payload: dict) -> dict | None:
+        message = str(payload.get("guest_message", ""))
+        for topic, fact in confirmed.items():
+            if _mentions(topic, message):
+                return fact
+        return None
+
+    @staticmethod
+    def _plain(fact: dict) -> str:
+        """Render a policy value as a sentence without inventing anything."""
+        try:
+            parsed = json.loads(fact["value"])
+        except (ValueError, TypeError):
+            return str(fact["value"])
+        if isinstance(parsed, dict):
+            return "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in parsed.items())
+        return str(parsed)
 
     @staticmethod
     def _structured(fact: dict, key: str) -> str | None:

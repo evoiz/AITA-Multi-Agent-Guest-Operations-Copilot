@@ -7,6 +7,9 @@ The three reservations line up with the three required test scenarios:
 res-0001 (Wi-Fi question), res-0002 (early check-in), res-0003 (safety).
 Property prop-0002 deliberately has NO wifi policy, so the Policy agent's
 "missing information" path is demonstrable with real data.
+
+Four operators are seeded, one per role plus the `system@local` fallback, so
+role enforcement can be demonstrated by switching user in the dashboard.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -17,6 +20,7 @@ from src.stores.database.models import (
     Property,
     PropertyPolicy,
     Reservation,
+    User,
 )
 from src.stores.database.repositories import CatalogRepository
 from src.stores.database.session import session_scope
@@ -27,6 +31,40 @@ _NOW = datetime.now(timezone.utc).replace(hour=15, minute=0, second=0, microseco
 
 COMPANIES = [
     {"id": "cmp-0001", "name": "Aurora Stays Ltd"},
+]
+
+USERS = [
+    # `system@local` is what an unauthenticated case request falls back to, so
+    # the MVP keeps working without an identity header. It is deliberately an
+    # operator and not an admin: no anonymous request can touch reference data.
+    {
+        "id": "usr-0000",
+        "email": "system@local",
+        "display_name": "Unattributed (no identity header)",
+        "role": "operator",
+        "is_active": True,
+    },
+    {
+        "id": "usr-0001",
+        "email": "amina.admin@aurorastays.example",
+        "display_name": "Amina Rahal",
+        "role": "admin",
+        "is_active": True,
+    },
+    {
+        "id": "usr-0002",
+        "email": "karim.ops@aurorastays.example",
+        "display_name": "Karim Doueiri",
+        "role": "operator",
+        "is_active": True,
+    },
+    {
+        "id": "usr-0003",
+        "email": "nadia.view@aurorastays.example",
+        "display_name": "Nadia Serhan",
+        "role": "viewer",
+        "is_active": True,
+    },
 ]
 
 PROPERTIES = [
@@ -171,6 +209,8 @@ def seed_session(session) -> None:
     point and the test fixtures, so evals run against the same data the
     reviewer sees."""
     catalog = CatalogRepository(session)
+    for values in USERS:
+        catalog.upsert(User, values)
     for values in COMPANIES:
         catalog.upsert(Company, values)
     for values in PROPERTIES:
@@ -186,7 +226,8 @@ def main() -> None:
     with session_scope() as session:
         seed_session(session)
     logger.info(
-        "Seeded %d companies, %d properties, %d policies, %d reservations",
+        "Seeded %d users, %d companies, %d properties, %d policies, %d reservations",
+        len(USERS),
         len(COMPANIES),
         len(PROPERTIES),
         len(POLICIES),

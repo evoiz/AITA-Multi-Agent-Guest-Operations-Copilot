@@ -19,7 +19,12 @@ logger = get_logger(__name__)
 ERROR_STATUS_CODES: dict[ResponseSignal, int] = {
     ResponseSignal.CASE_NOT_FOUND: status.HTTP_404_NOT_FOUND,
     ResponseSignal.RESERVATION_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    ResponseSignal.ENTITY_NOT_FOUND: status.HTTP_404_NOT_FOUND,
     ResponseSignal.INVALID_CASE_STATE: status.HTTP_409_CONFLICT,
+    ResponseSignal.ENTITY_CONFLICT: status.HTTP_409_CONFLICT,
+    ResponseSignal.IDENTITY_REQUIRED: status.HTTP_401_UNAUTHORIZED,
+    ResponseSignal.IDENTITY_UNKNOWN: status.HTTP_401_UNAUTHORIZED,
+    ResponseSignal.PERMISSION_DENIED: status.HTTP_403_FORBIDDEN,
     ResponseSignal.WORKFLOW_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ResponseSignal.AGENT_OUTPUT_INVALID: status.HTTP_502_BAD_GATEWAY,
     ResponseSignal.MODEL_ERROR: status.HTTP_502_BAD_GATEWAY,
@@ -84,6 +89,8 @@ async def handle_application_error(
 
 app.include_router(base_router)
 
-from src.routes.cases import cases_router  # noqa: E402  (import after app config)
+from src.routes.admin import admin_router  # noqa: E402  (import after app config)
+from src.routes.cases import cases_router  # noqa: E402
 
 app.include_router(cases_router)
+app.include_router(admin_router)

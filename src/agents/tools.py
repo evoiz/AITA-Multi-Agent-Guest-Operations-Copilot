@@ -22,16 +22,19 @@ from src.stores.database.session import session_scope
 
 logger = get_logger(__name__)
 
-ALLOWED_TOPICS = {
-    "wifi",
-    "check_in",
-    "early_check_in",
-    "check_out",
-    "pets",
-    "smoking",
-    "parking",
-    "emergency",
-}
+def available_topics(reservation_id: str) -> list[str]:
+    """The policy topics the reservation's property actually has on file.
+
+    This replaced a hardcoded allowlist, and that is the point: adding a
+    policy on a brand-new topic through the admin API makes it usable by the
+    agents immediately, with no code change and no deploy. The agent's
+    vocabulary is data because the policies are data.
+    """
+    with session_scope() as session:
+        bundle = CatalogRepository(session).get_reservation_bundle(reservation_id)
+        if bundle is None:
+            return []
+        return CatalogRepository(session).list_topics(bundle["property"]["id"])
 
 
 def _record(case_id: str, run_id: str, event_type: str, payload: dict) -> None:
@@ -67,32 +70,37 @@ def make_policy_tools(case_id: str, run_id: str) -> list[Callable[..., Any]]:
         """Fetch the property's policies for the given topics.
 
         Args:
-            topics: policy topics to look up. Allowed values: wifi, check_in,
-                early_check_in, check_out, pets, smoking, parking, emergency.
+            topics: the policy topics to look up. Use the values listed in
+                `available_policy_topics` in your input — those are the topics
+                this property actually has on file. Anything else returns no
+                policy, which means the information is MISSING.
 
         Returns a dict with `policies` (the matching rules on file, each with
         its id) and `topics_without_policy` (requested topics that have no
         policy — information that is MISSING, not implied).
         """
-        requested = [t for t in topics if t in ALLOWED_TOPICS]
-        ignored = [t for t in topics if t not in ALLOWED_TOPICS]
         _record(
             case_id,
             run_id,
             "tool_call",
-            {"tool": "get_property_policies", "args": {"topics": topics, "ignored": ignored}},
+            {"tool": "get_property_policies", "args": {"topics": topics}},
         )
+        requested = [t for t in dict.fromkeys(topics) if t]
+        policies: list[dict] = []
         with session_scope() as session:
             case = CaseRepository(session).get(case_id)
-            policies = []
-            if case is not None:
+            if case is not None and requested:
                 # The property comes from the case's reservation row — a
                 # property id supplied by the model would not be trusted.
-                bundle = CatalogRepository(session).get_reservation_bundle(case.reservation_id)
+                catalog = CatalogRepository(session)
+                bundle = catalog.get_reservation_bundle(case.reservation_id)
                 if bundle is not None:
-                    policies = CatalogRepository(session).get_policies(
-                        bundle["property"]["id"], requested or None
-                    )
+                    # `requested` is passed as-is and never falls back to None.
+                    # Falling back would turn "no topic matched" into "return
+                    # every policy this property has", which is the opposite of
+                    # what the caller asked and would ground a reply on rules
+                    # nobody looked up.
+                    policies = catalog.get_policies(bundle["property"]["id"], requested)
         covered = {p["topic"] for p in policies}
         result = {
             "policies": policies,

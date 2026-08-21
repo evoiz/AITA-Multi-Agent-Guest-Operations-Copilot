@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     """Per model call. Kept below the workflow's activity timeout so a slow
     provider yields a clean Temporal retry rather than a killed activity."""
 
+    # --------------------------------------------------------------- identity
+    admin_api_key: SecretStr | None = None
+    """Optional shared secret for the /api/admin routes, on top of the role
+    check. Empty by default so the local demo needs no setup; set it for any
+    deployment reachable by anyone but you. It is a stopgap until Supabase Auth
+    replaces the identity header — see src/routes/dependencies.py."""
+
     # --------------------------------------------------------------- temporal
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"

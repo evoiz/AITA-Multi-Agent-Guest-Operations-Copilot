@@ -9,6 +9,7 @@ workflow" is checked, not assumed.
 from src.enums.case_status import CaseStatus
 from src.services import pipeline
 from src.stores.database.repositories import CaseRepository
+from tests.conftest import SEEDED_OPERATOR
 
 WIFI = {"reservation_id": "res-0001", "message": "What is the wifi password?"}
 
@@ -182,12 +183,17 @@ async def test_decision_signals_the_workflow_once_the_case_is_reviewable(
 
     response = api_client.post(
         f"/api/cases/{case_id}/decision",
-        json={"action": "approve", "decided_by": "tester"},
+        json={"action": "approve"},
+        headers={"X-User-Email": SEEDED_OPERATOR},
     )
 
     assert response.status_code == 200
     assert response.json()["accepted"] is True
     assert [s[0] for s in fake_temporal.signals] == [f"guest-case-{case_id}"]
+    # The signal carries the resolved identity, not a client-supplied name.
+    signalled = fake_temporal.signals[0][2]
+    assert signalled.decided_by == SEEDED_OPERATOR
+    assert signalled.decided_by_user_id
 
 
 def test_decision_on_a_case_still_processing_is_rejected(api_client, fake_temporal):

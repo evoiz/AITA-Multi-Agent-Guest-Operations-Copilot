@@ -18,6 +18,7 @@ from src.enums.case_status import CaseStatus, RiskLevel
 from src.models.agent_outputs import PolicyFindings, ReviewVerdict
 from src.services import rules
 from src.agents.runner import run_agent
+from src.agents.tools import available_topics
 from src.stores.database.repositories import (
     CaseRepository,
     CatalogRepository,
@@ -91,9 +92,18 @@ async def prescreen_stage(case_id: str) -> dict[str, Any]:
 
 
 async def orchestrator_stage(case_id: str) -> dict[str, Any]:
-    body, channel, _ = _case_body(case_id)
+    body, channel, reservation_id = _case_body(case_id)
     plan = await run_agent(
-        "orchestrator", case_id, {"guest_message": body, "channel": channel}
+        "orchestrator",
+        case_id,
+        {
+            "guest_message": body,
+            "channel": channel,
+            # The vocabulary travels as data, not as a mutated prompt: these
+            # are the topics this property actually has on file, so a policy
+            # added through the admin API is available to the agents at once.
+            "available_policy_topics": available_topics(reservation_id),
+        },
     )
     with session_scope() as session:
         CaseRepository(session).update(case_id, intent=plan["intent"])
@@ -106,7 +116,7 @@ async def context_stage(case_id: str) -> dict[str, Any]:
 
 
 async def policy_stage(case_id: str, plan: dict[str, Any]) -> dict[str, Any]:
-    body, _, _ = _case_body(case_id)
+    body, _, reservation_id = _case_body(case_id)
     return await run_agent(
         "policy",
         case_id,
@@ -114,6 +124,7 @@ async def policy_stage(case_id: str, plan: dict[str, Any]) -> dict[str, Any]:
             "guest_message": body,
             "intent": plan.get("intent"),
             "policy_topics": plan.get("policy_topics", []),
+            "available_policy_topics": available_topics(reservation_id),
         },
     )
 
@@ -192,8 +203,12 @@ async def fail_stage(case_id: str, reason: str, status: str = "failed") -> None:
 
 
 async def apply_decision_stage(case_id: str, decision: dict[str, Any]) -> str:
-    """Record the human decision. `decision`: {action, edited_response,
-    decided_by}."""
+    """Record the human decision.
+
+    `decision`: {action, edited_response, decided_by_user_id, decided_by} —
+    the last two are the operator's identity and the email snapshot taken at
+    decision time.
+    """
     bind_case_id(case_id)
     action = decision["action"]
     with session_scope() as session:
@@ -210,6 +225,7 @@ async def apply_decision_stage(case_id: str, decision: dict[str, Any]) -> str:
             action=action,
             edited_response=decision.get("edited_response"),
             decided_by=decision.get("decided_by", "operator"),
+            decided_by_user_id=decision.get("decided_by_user_id"),
         )
         if action in ("approve", "edit"):
             fields: dict[str, Any] = {"status": CaseStatus.APPROVED.value}

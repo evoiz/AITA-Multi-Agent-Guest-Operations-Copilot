@@ -9,7 +9,7 @@ agent outputs (`src/models/agent_outputs.py`).
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.enums.case_status import CaseStatus
 
@@ -69,9 +69,13 @@ class AgentRunTrace(BaseModel):
 
 
 class DecisionRequest(BaseModel):
+    # Strict on purpose. `decided_by` used to live here, and a client that
+    # still sends it must be told its attribution is being ignored rather than
+    # be left believing the API honoured it.
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["approve", "edit", "reject"]
     edited_response: str | None = Field(default=None, max_length=8000)
-    decided_by: str = Field(default="operator", max_length=255)
 
 
 class DecisionResponse(BaseModel):

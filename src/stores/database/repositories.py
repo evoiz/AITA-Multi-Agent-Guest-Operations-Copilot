@@ -30,6 +30,7 @@ from src.stores.database.models import (
     PropertyPolicy,
     Reservation,
     SimulatedOutboundMessage,
+    User,
 )
 
 
@@ -93,6 +94,21 @@ class CatalogRepository:
             for policy in self.session.scalars(statement)
         ]
 
+    def list_topics(self, property_id: str) -> list[str]:
+        """The policy topics this property actually has on file.
+
+        This is what makes adding a policy topic a data change rather than a
+        deploy: the agent's vocabulary is derived from here, so a topic exists
+        for the agents the moment a row exists for it.
+        """
+        statement = (
+            select(PropertyPolicy.topic)
+            .where(PropertyPolicy.property_id == property_id)
+            .distinct()
+            .order_by(PropertyPolicy.topic)
+        )
+        return list(self.session.scalars(statement))
+
     def list_reservations(self) -> list[dict[str, Any]]:
         """For the dashboard's new-case form: who can we file a message for."""
         statement = select(Reservation).order_by(Reservation.check_in)
@@ -108,6 +124,147 @@ class CatalogRepository:
             for r in self.session.scalars(statement)
         ]
 
+    # ------------------------------------------------------------- catalog reads
+
+    def list_policies(self, property_id: str) -> list[dict[str, Any]]:
+        """The admin view of a property's policies.
+
+        Separate from `get_policies` on purpose: that one shapes a result for
+        an agent tool (minimal, the property is implied by the case), this one
+        shapes an editable record for an operator.
+        """
+        statement = (
+            select(PropertyPolicy)
+            .where(PropertyPolicy.property_id == property_id)
+            .order_by(PropertyPolicy.topic)
+        )
+        return [self._policy(p) for p in self.session.scalars(statement)]
+
+    def list_companies(self) -> list[dict[str, Any]]:
+        statement = select(Company).order_by(Company.name)
+        return [{"id": c.id, "name": c.name} for c in self.session.scalars(statement)]
+
+    def list_properties(self, company_id: str | None = None) -> list[dict[str, Any]]:
+        statement = select(Property).order_by(Property.name)
+        if company_id:
+            statement = statement.where(Property.company_id == company_id)
+        return [self._property(p) for p in self.session.scalars(statement)]
+
+    def get_company(self, company_id: str) -> dict[str, Any] | None:
+        row = self.session.get(Company, company_id)
+        return {"id": row.id, "name": row.name} if row else None
+
+    def get_property(self, property_id: str) -> dict[str, Any] | None:
+        row = self.session.get(Property, property_id)
+        return self._property(row) if row else None
+
+    def get_reservation(self, reservation_id: str) -> dict[str, Any] | None:
+        row = self.session.get(Reservation, reservation_id)
+        return self._reservation(row) if row else None
+
+    @staticmethod
+    def _property(row: Property) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "company_id": row.company_id,
+            "name": row.name,
+            "address": row.address,
+            "timezone": row.timezone,
+            "policy_count": len(row.policies),
+        }
+
+    @staticmethod
+    def _reservation(row: Reservation) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "property_id": row.property_id,
+            "property_name": row.property.name,
+            "guest_name": row.guest_name,
+            "guest_email": row.guest_email,
+            "check_in": _iso(row.check_in),
+            "check_out": _iso(row.check_out),
+            "status": row.status,
+        }
+
+    # ------------------------------------------------------------ catalog writes
+    #
+    # Separate from `upsert` below on purpose: `upsert` is a seed tool (it
+    # demands a caller-supplied id and overwrites every field it is handed).
+    # These generate the id, apply partial updates, and let an IntegrityError
+    # surface so the controller can translate it into a domain error.
+
+    def create_company(self, name: str, id: str | None = None) -> dict[str, Any]:
+        row = Company(name=name, **({"id": id} if id else {}))
+        self.session.add(row)
+        self.session.flush()
+        return {"id": row.id, "name": row.name}
+
+    def create_property(self, values: dict[str, Any]) -> dict[str, Any]:
+        row = Property(**{k: v for k, v in values.items() if v is not None})
+        self.session.add(row)
+        self.session.flush()
+        return self._property(row)
+
+    def create_policy(self, values: dict[str, Any]) -> dict[str, Any]:
+        row = PropertyPolicy(**{k: v for k, v in values.items() if v is not None})
+        self.session.add(row)
+        self.session.flush()
+        return self._policy(row)
+
+    def create_reservation(self, values: dict[str, Any]) -> dict[str, Any]:
+        row = Reservation(**{k: v for k, v in values.items() if v is not None})
+        self.session.add(row)
+        self.session.flush()
+        return self._reservation(row)
+
+    def update_company(self, company_id: str, **fields: Any) -> dict[str, Any] | None:
+        return self._update(Company, company_id, fields, lambda r: {"id": r.id, "name": r.name})
+
+    def update_property(self, property_id: str, **fields: Any) -> dict[str, Any] | None:
+        return self._update(Property, property_id, fields, self._property)
+
+    def update_policy(self, policy_id: str, **fields: Any) -> dict[str, Any] | None:
+        return self._update(PropertyPolicy, policy_id, fields, self._policy)
+
+    def update_reservation(self, reservation_id: str, **fields: Any) -> dict[str, Any] | None:
+        return self._update(Reservation, reservation_id, fields, self._reservation)
+
+    def _update(self, model: type, row_id: str, fields: dict, shape) -> dict[str, Any] | None:
+        row = self.session.get(model, row_id)
+        if row is None:
+            return None
+        # Partial by design: only what the caller sent is touched, so a PATCH
+        # cannot blank a field it did not mention.
+        for key, value in fields.items():
+            if value is not None:
+                setattr(row, key, value)
+        self.session.flush()
+        return shape(row)
+
+    def delete_policy(self, policy_id: str) -> bool:
+        """Policies are the one catalog entity safe to hard-delete: nothing
+        references them. Properties and reservations cascade all the way down
+        to a case's audit trail, so they are never deleted — see
+        AdminController."""
+        row = self.session.get(PropertyPolicy, policy_id)
+        if row is None:
+            return False
+        self.session.delete(row)
+        self.session.flush()
+        return True
+
+    @staticmethod
+    def _policy(row: PropertyPolicy) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "property_id": row.property_id,
+            "topic": row.topic,
+            "title": row.title,
+            "content": row.content,
+            "structured_value": row.structured_value,
+            "requires_manager_approval": row.requires_manager_approval,
+        }
+
     # Seed helpers: idempotent upserts by fixed id.
 
     def upsert(self, model: type, values: dict[str, Any]) -> None:
@@ -118,6 +275,62 @@ class CatalogRepository:
             for key, value in values.items():
                 setattr(row, key, value)
         self.session.flush()
+
+
+# ----------------------------------------------------------------------- users
+
+
+class UserRepository:
+    """Operators of the system. See `src/routes/dependencies.py` for how an
+    identity is resolved and what that resolution does not prove."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get_by_email(self, email: str) -> dict[str, Any] | None:
+        row = self.session.scalar(
+            select(User).where(User.email == email.strip().lower())
+        )
+        return self._shape(row) if row else None
+
+    def get(self, user_id: str) -> dict[str, Any] | None:
+        row = self.session.get(User, user_id)
+        return self._shape(row) if row else None
+
+    def list(self, active_only: bool = False) -> list[dict[str, Any]]:
+        statement = select(User).order_by(User.email)
+        if active_only:
+            statement = statement.where(User.is_active.is_(True))
+        return [self._shape(u) for u in self.session.scalars(statement)]
+
+    def create(self, values: dict[str, Any]) -> dict[str, Any]:
+        values = dict(values)
+        values["email"] = values["email"].strip().lower()
+        row = User(**{k: v for k, v in values.items() if v is not None})
+        self.session.add(row)
+        self.session.flush()
+        return self._shape(row)
+
+    def update(self, user_id: str, **fields: Any) -> dict[str, Any] | None:
+        row = self.session.get(User, user_id)
+        if row is None:
+            return None
+        for key, value in fields.items():
+            if value is not None:
+                setattr(row, key, value)
+        self.session.flush()
+        return self._shape(row)
+
+    @staticmethod
+    def _shape(row: User) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "email": row.email,
+            "display_name": row.display_name,
+            "role": row.role,
+            "is_active": row.is_active,
+            "created_at": _iso(row.created_at),
+        }
 
 
 # ----------------------------------------------------------------------- cases
@@ -194,6 +407,10 @@ class CaseRepository:
                             "action": d.action,
                             "edited_response": d.edited_response,
                             "decided_by": d.decided_by,
+                            "decided_by_user_id": d.decided_by_user_id,
+                            "decided_by_role": (
+                                d.decided_by_user.role if d.decided_by_user else None
+                            ),
                             "decided_at": _iso(d.decided_at),
                         }
                         for d in latest_escalation.decisions
@@ -268,12 +485,14 @@ class CaseRepository:
         action: str,
         edited_response: str | None,
         decided_by: str,
+        decided_by_user_id: str | None = None,
     ) -> ApprovalDecision:
         decision = ApprovalDecision(
             escalation_id=escalation.id,
             action=action,
             edited_response=edited_response,
             decided_by=decided_by,
+            decided_by_user_id=decided_by_user_id,
         )
         escalation.status = "approved" if action in ("approve", "edit") else "rejected"
         self.session.add(decision)
@@ -395,6 +614,7 @@ __all__ = [
     "CatalogRepository",
     "CaseRepository",
     "TraceRepository",
+    "UserRepository",
     "Company",
     "Property",
     "PropertyPolicy",

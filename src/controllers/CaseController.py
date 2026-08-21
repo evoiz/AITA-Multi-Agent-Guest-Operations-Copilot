@@ -15,6 +15,7 @@ from src.controllers.BaseController import BaseController
 from src.core.exceptions import (
     CaseNotFoundError,
     InvalidCaseStateError,
+    PermissionDeniedError,
     ReservationNotFoundError,
     WorkflowUnavailableError,
 )
@@ -24,6 +25,7 @@ from src.enums.case_status import (
     TERMINAL_STATUSES,
     CaseStatus,
 )
+from src.enums.user_role import DECIDING_ROLES
 from src.services.dedup import compute_dedup_key
 from src.stores.database.repositories import (
     CaseRepository,
@@ -151,15 +153,26 @@ class CaseController(BaseController):
         case_id: str,
         action: str,
         edited_response: str | None,
-        decided_by: str,
+        actor: dict,
     ) -> str:
         """Validate the transition here, then signal the workflow — the
         workflow, not the API, applies the decision and performs the
-        simulated send, so one path owns the state machine."""
+        simulated send, so one path owns the state machine.
+
+        `actor` is the operator resolved from the request's identity, not a
+        name the client supplied. Their role is re-checked here because this
+        layer owns the case's state machine.
+        """
         case = self.cases.get(case_id)
         if case is None:
             raise CaseNotFoundError(f"case {case_id} not found")
         bind_case_id(case_id)
+
+        if actor["role"] not in {r.value for r in DECIDING_ROLES}:
+            raise PermissionDeniedError(
+                f"role '{actor['role']}' cannot settle a case; an operator or "
+                "admin must decide"
+            )
 
         status = CaseStatus(case.status)
         if status not in APPROVABLE_STATUSES:
@@ -184,7 +197,8 @@ class CaseController(BaseController):
                 HumanDecision(
                     action=action,
                     edited_response=edited_response,
-                    decided_by=decided_by,
+                    decided_by_user_id=actor["id"],
+                    decided_by=actor["email"],
                 ),
             )
         except Exception as error:
@@ -192,5 +206,8 @@ class CaseController(BaseController):
                 f"could not signal the workflow: {error}"
             ) from error
 
-        self.logger.info("human decision signalled: %s by %s", action, decided_by)
+        self.logger.info(
+            "human decision signalled: %s by %s (%s)",
+            action, actor["email"], actor["role"],
+        )
         return f"decision '{action}' signalled to the workflow"

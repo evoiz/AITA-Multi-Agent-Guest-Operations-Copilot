@@ -19,7 +19,10 @@ class CaseInput(BaseModel):
 class HumanDecision(BaseModel):
     action: Literal["approve", "edit", "reject"]
     edited_response: str | None = None
+    decided_by_user_id: str | None = None
+    """The operator's row id — resolved server-side, never client-supplied."""
     decided_by: str = "operator"
+    """Their email, captured here and stored as an immutable audit snapshot."""
 
 
 def workflow_id_for(case_id: str) -> str:

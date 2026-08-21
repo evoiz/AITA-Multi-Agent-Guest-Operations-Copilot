@@ -19,11 +19,13 @@ from uuid import uuid4
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -41,6 +43,34 @@ class Base(DeclarativeBase):
     """Declarative base. Alembic autogenerate compares against
     `Base.metadata`, so every model must be imported before a migration is
     generated — see `alembic/env.py`."""
+
+
+class User(Base):
+    """An operator of the system — not a guest.
+
+    Guests are still denormalized onto the reservation (`guest_name`,
+    `guest_email`); this table is only for the people who work the queue, so
+    that a decision can be attributed to an identity rather than to a string.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    """The natural key. Identity arrives as this value — see
+    `src/routes/dependencies.py` for what that does and does not guarantee."""
+
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    role: Mapped[str] = mapped_column(String(16), default="viewer")
+    """viewer | operator | admin — see src/enums/user_role.py"""
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    """Deactivated instead of deleted: decisions reference users, and an audit
+    trail must not lose the person who made a call."""
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now()
+    )
 
 
 class Company(Base):
@@ -74,6 +104,13 @@ class Property(Base):
 
 class PropertyPolicy(Base):
     __tablename__ = "property_policies"
+    __table_args__ = (
+        # One policy per topic per property. Without this, the admin API could
+        # create two conflicting `check_in` rules and hand the Policy agent
+        # contradictory grounding — the seed used to be the only thing
+        # preventing that.
+        UniqueConstraint("property_id", "topic", name="uq_policy_property_topic"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     property_id: Mapped[str] = mapped_column(
@@ -96,6 +133,10 @@ class PropertyPolicy(Base):
 
 class Reservation(Base):
     __tablename__ = "reservations"
+    __table_args__ = (
+        # An inverted stay produces reservation context that means nothing.
+        CheckConstraint("check_out > check_in", name="ck_reservation_dates"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     property_id: Mapped[str] = mapped_column(
@@ -241,12 +282,24 @@ class ApprovalDecision(Base):
     """approve | edit | reject"""
 
     edited_response: Mapped[str | None] = mapped_column(Text, default=None)
+
+    decided_by_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None, index=True
+    )
+    """Who decided, as an identity — so "everything Sara approved" is a join
+    rather than a string match."""
+
     decided_by: Mapped[str] = mapped_column(String(255), default="operator")
+    """The same person's email, captured at decision time and never updated.
+    Kept alongside the foreign key on purpose: an audit record must not change
+    meaning when a user is renamed, deactivated or removed."""
+
     decided_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, server_default=func.now()
     )
 
     escalation: Mapped[Escalation] = relationship(back_populates="decisions")
+    decided_by_user: Mapped["User | None"] = relationship()
 
 
 class SimulatedOutboundMessage(Base):

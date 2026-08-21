@@ -150,3 +150,79 @@ async def test_missing_policy_is_reported_not_invented(make_case, sqlite_db):
     assert "password" not in reply.lower() or "do not have" in reply.lower()
     assert status in {CaseStatus.AWAITING_APPROVAL.value, CaseStatus.ESCALATED.value}
     assert detail["outbound"] is None
+
+
+# ------------------------------------- onboarding: a topic nobody hardcoded
+
+
+async def test_a_policy_added_through_the_api_grounds_a_reply(
+    admin_client, make_case, sqlite_db
+):
+    """The proof that onboarding actually works.
+
+    `luggage_storage` appears nowhere in the codebase — not in an allowlist,
+    not in a prompt, not in the seed. It is created here the way an operations
+    team would create it, through the admin API, and the Policy agent must
+    then find it and the Response agent must ground a reply on it. If the
+    agents' topic vocabulary ever goes back to being hardcoded, this fails.
+    """
+    created = admin_client.post(
+        "/api/admin/policies",
+        json={
+            "property_id": "prop-0001",
+            "topic": "luggage_storage",
+            "title": "Luggage storage after check-out",
+            "content": "Guests may leave bags in the hallway cupboard until 8 PM.",
+            "structured_value": {"until": "20:00", "location": "hallway cupboard"},
+        },
+    ).json()
+
+    case_id = make_case(
+        "res-0001", "Can we leave our luggage somewhere after we check out?"
+    )
+    status = await pipeline.run_case(case_id)
+
+    with sqlite_db() as session:
+        detail = CaseRepository(session).get_detail(case_id)
+        trace = TraceRepository(session).trace(case_id)
+
+    # The Orchestrator was offered the property's real vocabulary...
+    orchestrator = next(r for r in trace if r["agent_name"] == "orchestrator")
+    assert "luggage_storage" in orchestrator["input"]["available_policy_topics"]
+
+    # ...the Policy agent retrieved the new row and cited it...
+    policy = next(r for r in trace if r["agent_name"] == "policy")
+    cited = {fact["source_policy_id"] for fact in policy["output"]["confirmed"]}
+    assert created["id"] in cited
+
+    # ...and the reply is grounded in it, ready for a human.
+    assert status in {CaseStatus.AWAITING_APPROVAL.value, CaseStatus.ESCALATED.value}
+    response_run = next(r for r in trace if r["agent_name"] == "response")
+    assert created["id"] in response_run["output"]["facts_used"]
+    assert detail["outbound"] is None
+
+
+async def test_a_policy_marked_manager_approval_escalates_from_then_on(
+    admin_client, make_case, sqlite_db
+):
+    """Operational control with no deploy: flipping one flag on a policy makes
+    every future case on that topic require a human decision."""
+    admin_client.post(
+        "/api/admin/policies",
+        json={
+            "property_id": "prop-0001",
+            "topic": "late_check_out",
+            "title": "Late check-out",
+            "content": "Late check-out may be possible.",
+            "requires_manager_approval": True,
+        },
+    )
+
+    case_id = make_case("res-0001", "Could we have a late check out please?")
+    status = await pipeline.run_case(case_id)
+
+    with sqlite_db() as session:
+        detail = CaseRepository(session).get_detail(case_id)
+    assert status == CaseStatus.ESCALATED.value
+    assert detail["escalation"] is not None
+    assert rules.contains_promise(detail["proposed_response"]) == []

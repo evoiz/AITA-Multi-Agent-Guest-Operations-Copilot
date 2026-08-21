@@ -101,9 +101,19 @@ def fake_temporal():
     return FakeTemporalClient()
 
 
+SEEDED_ADMIN = "amina.admin@aurorastays.example"
+SEEDED_OPERATOR = "karim.ops@aurorastays.example"
+SEEDED_VIEWER = "nadia.view@aurorastays.example"
+
+
 @pytest.fixture
 def api_client(sqlite_db, fake_temporal):
-    """A TestClient whose session and Temporal client are the test doubles."""
+    """A TestClient whose session and Temporal client are the test doubles.
+
+    Sends no identity header by default, so the case endpoints exercise the
+    unattributed fallback exactly as an un-identified caller would. Tests that
+    care about identity pass `headers={"X-User-Email": ...}` per request, and
+    `admin_client` below is the identified-admin variant."""
     from fastapi.testclient import TestClient
 
     from src.main import app
@@ -135,3 +145,10 @@ def api_client(sqlite_db, fake_temporal):
     finally:
         temporal_client.try_connect = original
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def admin_client(api_client):
+    """The same client, always identified as the seeded admin."""
+    api_client.headers.update({"X-User-Email": SEEDED_ADMIN})
+    return api_client

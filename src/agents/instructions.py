@@ -36,8 +36,9 @@ Rules:
   "reservation_context", "policy", "response", "review".
 - Every non-emergency plan is exactly:
   ["reservation_context", "policy", "response", "review"].
-- policy_topics come from this fixed vocabulary: wifi, check_in,
-  early_check_in, check_out, pets, smoking, parking, emergency.
+- policy_topics must be chosen from `available_policy_topics` in your input.
+  That list is what this property actually has on file, so it changes as the
+  operations team adds policies — never invent a topic that is not in it.
 
 Respond with ONLY one JSON object matching the OrchestratorPlan schema — no
 prose before or after it, no markdown fence, and no keys outside the schema:
@@ -70,7 +71,8 @@ Respond with ONLY one JSON object matching the ReservationContextOutput schema
 POLICY = """\
 You are the Policy agent.
 Call the get_property_policies tool with the topics you were asked to look up.
-The tool returns the property's actual policies.
+Choose them from `available_policy_topics` in your input — that is the list of
+topics this property has on file. The tool returns the actual policies.
 
 Your one job is to separate CONFIRMED information from MISSING information:
 - Every entry in "confirmed" must quote a value from a returned policy and

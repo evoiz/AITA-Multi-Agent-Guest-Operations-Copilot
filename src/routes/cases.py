@@ -19,6 +19,7 @@ from src.models.cases import (
     DecisionResponse,
     ReservationOption,
 )
+from src.routes.dependencies import CurrentUser
 from src.stores.database.session import get_session
 from src.temporal.client import get_temporal_client
 
@@ -45,8 +46,19 @@ ControllerDep = Annotated[CaseController, Depends(controller)]
     "/cases", response_model=CreateCaseResponse, status_code=status.HTTP_201_CREATED
 )
 async def create_case(
-    body: CreateCaseRequest, response: Response, ctl: ControllerDep
+    body: CreateCaseRequest,
+    response: Response,
+    ctl: ControllerDep,
+    actor: CurrentUser,
 ) -> CreateCaseResponse:
+    """Ingest a guest message.
+
+    Identity is resolved (a header naming nobody is an error) but no role is
+    required: this endpoint stands in for an inbound channel webhook, not an
+    operator action. In production it authenticates by request signature — see
+    the README's production auth section — which is why filing a message is
+    not gated on `operator`.
+    """
     case_id, case_status, deduplicated, workflow_id = await ctl.ingest(
         reservation_id=body.reservation_id,
         message=body.message,
@@ -92,14 +104,12 @@ def get_trace(case_id: str, ctl: ControllerDep) -> list[dict[str, Any]]:
 
 @cases_router.post("/cases/{case_id}/decision", response_model=DecisionResponse)
 async def decide(
-    case_id: str, body: DecisionRequest, ctl: ControllerDep
+    case_id: str, body: DecisionRequest, ctl: ControllerDep, actor: CurrentUser
 ) -> DecisionResponse:
     """Approve, edit or reject an escalated response. Approving (or editing)
     also triggers the simulated send inside the workflow — nothing is ever
     sent to a real guest."""
-    detail = await ctl.decide(
-        case_id, body.action, body.edited_response, body.decided_by
-    )
+    detail = await ctl.decide(case_id, body.action, body.edited_response, actor)
     return DecisionResponse(
         case_id=case_id, action=body.action, accepted=True, detail=detail
     )

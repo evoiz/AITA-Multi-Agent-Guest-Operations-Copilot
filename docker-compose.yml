@@ -114,7 +114,7 @@ services:
       dockerfile: frontend/Dockerfile
     restart: unless-stopped
     ports:
-      - "${FRONTEND_HOST_PORT:-5173}:80"
+      - "${FRONTEND_PORT:-5173}:80"
     depends_on:
       # nginx resolves its upstream once, at startup, so the API must already
       # be answering — not merely created.

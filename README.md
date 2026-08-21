@@ -32,7 +32,7 @@ the API, the Temporal worker, and the dashboard:
 | Temporal Web UI | http://localhost:8233 |
 
 If port 8000 or 5173 is busy on your machine:
-`APP_PORT=8020 FRONTEND_HOST_PORT=5180 docker compose up --build`.
+`APP_PORT=8020 FRONTEND_PORT=5180 docker compose up --build`.
 
 ### Option B — locally, one process per terminal
 

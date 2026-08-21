@@ -56,7 +56,7 @@ Temporal CLI: `brew install temporal` (or see temporal.io/setup).
 ### Tests
 
 ```bash
-make check        # every offline check: 67 tests, no API key, no network, no server
+make check        # every offline check: 86 tests, no API key, no network, no server
 make check-all    # also the Temporal workflow tests (downloads a test server once)
 make evals        # just the scenario evaluations + failure paths
 make live         # the scenarios against a real model (needs a key, see below)
@@ -154,16 +154,22 @@ This boundary is the core of the design (`src/services/rules.py`):
 
 `src/temporal/workflows.py`:
 
-- **One activity per stage** — 90 s timeout and 3 attempts for agent stages
+- **One activity per stage** — 120 s timeout and 3 attempts for agent stages
   (exponential backoff), 15 s and 5 attempts for the database ones. Each stage
-  persists its own result before the next starts.
+  persists its own result before the next starts. The per-call model timeout
+  (75 s) sits below the activity timeout on purpose, so a slow provider
+  produces a clean retry instead of a killed activity.
 - **`AgentOutputInvalidError` is non-retryable**: a broken output contract is a
-  human's problem, not something to hammer.
-- **Idempotency, three layers.** `guest_messages.dedup_key` is a UNIQUE hash of
+  human's problem, not something to hammer. A transient provider failure
+  (`ModelTransientError`) is retryable, and the two are distinguished in the
+  trace.
+- **Idempotency, four layers.** `guest_messages.dedup_key` is a UNIQUE hash of
   (reservation, normalized message, optional client key), so a retried webhook
   resolves to the same case. The workflow id is `guest-case-<case_id>` started
   with `USE_EXISTING`, so a duplicate POST attaches to the running workflow
-  instead of starting a second one. `simulated_outbound_messages.guest_message_id`
+  instead of starting a second one. A case that already reached a terminal
+  state is never restarted, so a re-delivered message cannot rewind a case a
+  human already settled. And `simulated_outbound_messages.guest_message_id`
   is UNIQUE, so a duplicate send is impossible at the data layer.
 - **Human approval** arrives as the `human_decision` signal; `wait_condition`
   with a 24 h timeout records `timed_out` if nobody answers.
@@ -202,16 +208,39 @@ no separate send endpoint, so one component owns the state machine.
 | Variable | Meaning |
 | --- | --- |
 | `MODEL_MODE` | `fake` (default, deterministic, keyless) or `live` |
-| `AGENT_MODEL` | live model. Starts with `gemini` → ADK's native Gemini path. Anything else → ADK's LiteLLM connector, e.g. `cohere/command-a-03-2025` |
+| `AGENT_MODEL` | live model. Starts with `gemini` → ADK's native Gemini path. Anything else → ADK's LiteLLM connector, e.g. `cohere_chat/command-a-plus-05-2026` |
 | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | for Gemini |
-| `COHERE_API_KEY` | for a `cohere/...` model |
+| `COHERE_API_KEY` | for a `cohere_chat/...` model |
+| `AGENT_TEMPERATURE` | 0.2 — these agents classify and ground, they do not invent |
+| `AGENT_TIMEOUT_SECONDS` | 75 — below the workflow's 120 s activity timeout, so a slow provider yields a clean retry |
+
+To run the whole stack against a real model, put this in `.env` and
+`docker compose up --build`:
 
 ```bash
-# real Gemini
-MODEL_MODE=live AGENT_MODEL=gemini-2.5-flash make live
-# any LiteLLM-supported vendor, same agents, no code change
-MODEL_MODE=live AGENT_MODEL=cohere/command-a-03-2025 make live
+MODEL_MODE=live
+AGENT_MODEL=cohere_chat/command-a-plus-05-2026
+COHERE_API_KEY=...
 ```
+
+Or Gemini, unchanged code: `AGENT_MODEL=gemini-2.5-flash` + `GOOGLE_API_KEY`.
+
+**One provider quirk worth knowing**, because it shapes the code: ADK forwards
+an agent's `output_schema` to LiteLLM as OpenAI-style `response_format`, and
+Cohere's chat API does not accept that parameter — LiteLLM raises before it
+even sends the request. So `src/agents/model.py` exposes
+`supports_native_output_schema()`, and the schema is attached only to models
+that can enforce one. For everything else the instruction asks for the JSON
+and **`runner.py` is the enforcement point** — which is the contract this
+codebase already declared. `tests/agents/test_model_boundary.py` pins that
+behaviour so live mode cannot silently break.
+
+Because a live model is stochastic, the runner makes **one repair attempt**
+with an explicit correction before declaring the output contract broken, and
+both attempts appear in the case trace. Transient provider failures (rate
+limit, connection, timeout) are classified as `ModelTransientError` so the
+trace says "provider unavailable" rather than blaming the output, and Temporal
+retries them; only a contract breach is non-retryable.
 
 The fake model is not a mock of the pipeline — it is an ADK `BaseLlm`
 subclass. It emits real `function_call` parts, so the database-backed tools
@@ -223,7 +252,7 @@ for the failure-path tests.
 
 ## Testing
 
-67 offline tests (`make check`), no key, no network, no server:
+86 offline tests (`make check`), no key, no network, no server — 91 with the Temporal suite (`make check-all`):
 
 | Suite | What it protects |
 | --- | --- |
@@ -233,7 +262,10 @@ for the failure-path tests.
 | `tests/evals/test_scenarios.py` | the three required scenarios, asserted on behaviour and structure, never wording |
 | `tests/evals/test_failure_paths.py` | malformed agent output and a model timeout: case failed, nothing sent, transient errors still propagate to Temporal |
 | `tests/temporal/test_workflow.py` | workflow logic with mocked activities: happy path, safety short-circuit, rejection, time-skipped 24 h timeout, retry count |
+| `tests/agents/test_model_boundary.py` | which model gets built and what the agents are given — including the capability gate that keeps live mode working, and JSON extraction from fenced/prose-wrapped replies |
 | `tests/evals/test_scenarios_live.py` | the same behavioural assertions against a real model (`-m live`) |
+
+All three live evals pass against Cohere `command-a-plus-05-2026` in ~41 s.
 
 ### The three required scenarios
 
@@ -247,7 +279,7 @@ for the failure-path tests.
 
 ## Reliability & security
 
-- **Idempotent ingestion** — three independent layers (above).
+- **Idempotent ingestion** — four independent layers (above).
 - **Structured outputs validated before use** — every agent output is parsed
   into a Pydantic model with `extra="forbid"`; a failure raises and is recorded
   as a `validation_error` event. Raw model text never reaches business logic.

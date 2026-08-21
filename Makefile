@@ -19,7 +19,7 @@ check-all: ## Also run the Temporal workflow tests (downloads a test server on f
 evals: ## Just the three scenario evaluations plus the failure paths
 	$(PY) -m pytest -m eval
 
-live: ## Run the evals against the real model (needs MODEL_MODE=live and a key)
+live: ## Run the evals against the real model (needs AGENT_MODEL + its API key)
 	$(PY) -m pytest -m live
 
 # --------------------------------------------------------------- local run

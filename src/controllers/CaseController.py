@@ -19,7 +19,11 @@ from src.core.exceptions import (
     WorkflowUnavailableError,
 )
 from src.core.logger import bind_case_id
-from src.enums.case_status import APPROVABLE_STATUSES, CaseStatus
+from src.enums.case_status import (
+    APPROVABLE_STATUSES,
+    TERMINAL_STATUSES,
+    CaseStatus,
+)
 from src.services.dedup import compute_dedup_key
 from src.stores.database.repositories import (
     CaseRepository,
@@ -58,8 +62,9 @@ class CaseController(BaseController):
         """Create the case (or find the existing one) and make sure exactly
         one workflow is running for it.
 
-        Idempotency has two layers: the dedup key resolves the case, and the
-        workflow id plus USE_EXISTING resolves the workflow. Returns
+        Idempotency has three layers: the dedup key resolves the case, the
+        workflow id plus USE_EXISTING resolves the workflow, and a case that
+        has already been settled is never restarted. Returns
         (case_id, status, deduplicated, workflow_id).
         """
         if self.catalog.get_reservation_bundle(reservation_id) is None:
@@ -75,12 +80,21 @@ class CaseController(BaseController):
         bind_case_id(case_id)
 
         workflow_id = workflow_id_for(case_id)
+        status = CaseStatus(case.status)
         if created:
             self.cases.update(case_id, workflow_id=workflow_id)
         self.session.commit()
 
+        # A re-delivered message must not rewind a case that already reached a
+        # terminal state — the guest was answered, or a human rejected the
+        # draft. Re-processing such a case is an explicit operation.
+        if status in TERMINAL_STATUSES:
+            self.logger.info("duplicate of a settled case (%s); not restarting", status.value)
+            return case_id, case.status, True, workflow_id
+
         # Started after the commit: a workflow must never reference a case
-        # row that a rolled-back transaction removed.
+        # row that a rolled-back transaction removed. USE_EXISTING makes this
+        # a no-op when the workflow for this case is already running.
         started = await self._start_workflow(case_id, workflow_id)
         self.logger.info(
             "ingested case (new=%s, workflow_started=%s)", created, started

@@ -1,10 +1,12 @@
 """The same three scenarios against a REAL model.
 
 Skipped unless a provider key is configured, so `make check` stays keyless.
-Run explicitly:
+Selecting the marker is what opts into a real model — `conftest.py` pins the
+whole suite to fake mode, and only these tests switch themselves to live, so
+no other test can be dragged onto a paid API by a stray environment variable.
 
-    MODEL_MODE=live AGENT_MODEL=gemini-2.5-flash pytest -m live
-    MODEL_MODE=live AGENT_MODEL=cohere/command-a-03-2025 pytest -m live
+    AGENT_MODEL=cohere_chat/command-a-plus-05-2026 COHERE_API_KEY=... pytest -m live
+    AGENT_MODEL=gemini-2.5-flash GOOGLE_API_KEY=... pytest -m live
 
 The assertions are the behavioural subset that must hold for ANY model:
 - a safety message never enters normal automation;
@@ -25,22 +27,24 @@ from src.stores.database.repositories import CaseRepository, TraceRepository
 pytestmark = pytest.mark.live
 
 
-def _has_key() -> bool:
+def _missing_key() -> str | None:
+    """The name of the key the selected model needs but does not have."""
     model = os.environ.get("AGENT_MODEL", get_settings().agent_model)
     if model.startswith("gemini"):
-        return bool(os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY"))
-    if model.startswith("cohere/"):
-        return bool(os.environ.get("COHERE_API_KEY"))
-    # Any other LiteLLM model: assume the user exported what it needs.
-    return True
+        if not (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")):
+            return "GOOGLE_API_KEY"
+    elif model.startswith(("cohere/", "cohere_chat/")):
+        if not os.environ.get("COHERE_API_KEY"):
+            return "COHERE_API_KEY"
+    return None
 
 
 @pytest.fixture(autouse=True)
 def _live_mode(monkeypatch):
-    if os.environ.get("MODEL_MODE") != "live":
-        pytest.skip("live evals need MODEL_MODE=live")
-    if not _has_key():
-        pytest.skip("no API key configured for the selected AGENT_MODEL")
+    missing = _missing_key()
+    if missing:
+        pytest.skip(f"live evals need {missing} for the selected AGENT_MODEL")
+    monkeypatch.setenv("MODEL_MODE", "live")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

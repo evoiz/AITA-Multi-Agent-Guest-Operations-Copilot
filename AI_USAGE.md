@@ -29,10 +29,22 @@ records what was used, where, and how the output was checked.
 3. **Executed, not assumed.** Every layer was run before moving on: the three
    scenarios in-process, then the same scenarios through a real Temporal dev
    server with a real approval signal, then through HTTP, then through the full
-   Docker stack. The duplicate-ingest behaviour, the 409 on a settled case, the
-   simulated send row, and "only `prescreen` ran for the safety case" were all
-   observed in output, not inferred from the code.
-4. **Tests as the check on generated code.** 67 offline tests, including a
+   Docker stack, and finally against a real model. The duplicate-ingest
+   behaviour, the 409 on a settled case, the simulated send row, and "only
+   `prescreen` ran for the safety case" were all observed in output, not
+   inferred from the code.
+4. **The live run is where the real findings came from.** Before switching to
+   Cohere I read the installed `google/adk/models/lite_llm.py` and litellm's
+   Cohere provider config, and found that ADK forwards `output_schema` as
+   `response_format` — a parameter Cohere rejects outright. Live mode was
+   impossible until that was gated, and no amount of code review of *my own*
+   code would have surfaced it. Then the first live case exposed two more
+   things a fake model cannot: the Orchestrator inventing enum values, and a
+   `null` sent for a string field. Both are fixed (instructions plus a repair
+   attempt) and the repair rate is now zero. And re-sending an identical
+   message revealed that a settled case could be rewound — a genuine
+   idempotency gap, now closed with a test.
+5. **Tests as the check on generated code.** 86 offline tests, including a
    32-case matrix over the deterministic rules and an assertion that *no* input
    combination lets the gate auto-send. Where a generated test was weak — the
    first version of the rejection workflow test reached into Temporal

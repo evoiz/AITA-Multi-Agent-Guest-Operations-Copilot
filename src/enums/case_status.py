@@ -24,6 +24,16 @@ APPROVABLE_STATUSES = {
 }
 """Statuses from which a human decision (approve/edit/reject) is legal."""
 
+TERMINAL_STATUSES = {
+    CaseStatus.SENT_SIMULATED,
+    CaseStatus.REJECTED,
+    CaseStatus.FAILED,
+    CaseStatus.TIMED_OUT,
+}
+"""The case is finished. A duplicate guest message must not restart a case
+that has already been settled — re-processing one is an explicit operation,
+not an accident of an at-least-once delivery."""
+
 
 class RiskLevel(str, Enum):
     LOW = "low"

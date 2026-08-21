@@ -60,6 +60,55 @@ native Gemini integration, anything else is wrapped in ADK's LiteLLM connector.
 That is how a Cohere key exercises the identical agents with no code change.
 Gemini remains the documented default.
 
+## 3b. Cohere via ADK/LiteLLM: what the live run actually required
+
+The system was taken from fake mode to a real model (Cohere
+`command-a-plus-05-2026`, newest Command A+, via ADK's LiteLLM connector).
+Three things had to change, each found by running it rather than by reasoning
+about it:
+
+**1. `output_schema` had to become capability-gated.** ADK 1.39 forwards an
+agent's `output_schema` to LiteLLM as OpenAI-style
+`response_format={"type": "json_schema", ...}`. Cohere's chat API does not
+accept `response_format` at all, so LiteLLM raises `UnsupportedParamsError`
+*client-side, before any HTTP request* — on every call, for all three
+schema-carrying agents. Live mode was therefore impossible until
+`model.supports_native_output_schema()` existed. The alternative,
+`drop_params=True` alone, would have worked but worse: ADK then validates the
+reply mid-flow and raises before the runner sees the raw text, which kills the
+repair attempt below. Gating the schema keeps `runner.py` the single
+enforcement point the architecture already claimed.
+
+**2. One repair attempt, because live models are stochastic.** The first live
+run produced two invalid outputs in one case: the Orchestrator invented agent
+names (`"reservation_agent"`, `"wifi_agent"`) instead of the four allowed
+literals, and the Reservation Context agent sent `notes: null` for a string
+field. Both were recovered by a single retry carrying the validation error
+back to the model. Tightening the instructions afterwards — naming the allowed
+literals verbatim and forbidding `null` — brought the repair rate to **zero
+across all three scenarios**, so the retry is now insurance rather than a
+crutch. Both attempts are recorded in the trace either way.
+
+**3. Provider failures are classified.** A rate limit is not a broken output
+contract. `runner.py` maps transient litellm errors to `ModelTransientError`,
+which stays retryable in the workflow, while `AgentOutputInvalidError` remains
+non-retryable — so the trace tells an operator which of the two happened.
+
+**What the live run showed about the design.** In the early-check-in scenario
+the Review agent recommended `approve`; the case was escalated anyway, because
+the deterministic gate escalates whenever the policy requires manager
+approval. That is exactly the separation in §4 doing its job against a real
+model's judgment, and it is the single most useful thing the live run
+demonstrated.
+
+**A gap the live run exposed.** Re-sending an identical message for a case that
+had already been approved and "sent" restarted its workflow and rewound the
+status. The dedup key resolved to the right case and the UNIQUE constraint
+still prevented a second outbound row, but the case state moved backwards.
+Ingestion now refuses to restart a case in a terminal state
+(`TERMINAL_STATUSES`), making re-processing an explicit operation rather than
+an accident of at-least-once delivery.
+
 ## 4. Deterministic rules are separated from model judgment — in both directions
 
 Two pure-function gates sandwich the agents (`src/services/rules.py`):
@@ -93,7 +142,7 @@ drive the exact same stage functions in-process without Temporal. One
 implementation, two entry points — a divergence between "what the tests run" and
 "what production runs" is impossible.
 
-## 6. Idempotency in three layers
+## 6. Idempotency in four layers
 
 Application logic alone is not enough under concurrency, so each layer has a
 constraint behind it:
@@ -102,6 +151,7 @@ constraint behind it:
 | --- | --- | --- |
 | Case | `guest_messages.dedup_key` UNIQUE (sha256 of reservation + normalized body + optional client key) | retried webhook, double-clicked submit, racing inserts |
 | Workflow | id `guest-case-<case_id>` + `USE_EXISTING` | a duplicate request starting a second pipeline |
+| Lifecycle | terminal statuses are never restarted | a re-delivered message rewinding a case a human already settled (§3b) |
 | Send | `simulated_outbound_messages.guest_message_id` UNIQUE | a retried send activity delivering twice |
 
 `create_or_get` also catches `IntegrityError` and re-reads, so the loser of a
@@ -133,10 +183,14 @@ per stage — negligible for messages of this size, and it buys durability.
    keyword, so a message unlike the seeded scenarios takes the generic branch.
    The evals therefore prove *the machinery and the rules*, plus live evals for
    model behaviour. Deliberate: it is what makes them deterministic.
-2. **LiteLLM + Cohere tool calling is known to be uneven.** The tool-using
-   agents (Reservation Context, Policy) are the exposure. Mitigation is
-   configuration, not code: `AGENT_MODEL` can point at Gemini, and a per-agent
-   model override is a two-line change in `src/agents/model.py`.
+2. **Live model behaviour is verified on one model.** Cohere
+   `command-a-plus-05-2026` passes all three live evals with zero repair
+   attempts, and its tool calling is reliable (contrary to the reputation of
+   LiteLLM+Cohere). An older Cohere model, `command-a-03-2025`, wraps its JSON
+   in markdown fences — handled by the runner's extraction, but a reminder that
+   each model needs its own live-eval run before it is trusted. A per-agent
+   model override (a cheap model for classification, a stronger one for
+   drafting) is a two-line change in `src/agents/model.py` and is not done.
 3. **`ALLOWED_TOPICS` is a hardcoded allowlist.** Adding a policy topic means
    editing `src/agents/tools.py`. It should be derived from the database once
    topics are managed as data.

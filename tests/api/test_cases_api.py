@@ -55,6 +55,43 @@ def test_a_client_dedup_key_separates_deliberate_resends(api_client, fake_tempor
     assert len(fake_temporal.started) == 2
 
 
+def test_a_settled_case_is_not_restarted_by_a_re_delivered_message(
+    api_client, sqlite_db, fake_temporal
+):
+    """At-least-once delivery must not rewind a case a human already settled:
+    the answer was sent, so the duplicate returns the case untouched."""
+    case_id = api_client.post("/api/cases", json=WIFI).json()["case_id"]
+    with sqlite_db() as session:
+        cases = CaseRepository(session)
+        cases.update(case_id, status=CaseStatus.SENT_SIMULATED.value)
+        cases.record_outbound(case_id, "already answered")
+        session.commit()
+
+    response = api_client.post("/api/cases", json=WIFI)
+
+    assert response.status_code == 200
+    assert response.json()["deduplicated"] is True
+    assert response.json()["status"] == CaseStatus.SENT_SIMULATED.value
+    # Only the original ingest ever started a workflow.
+    assert len(fake_temporal.started) == 1
+    detail = api_client.get(f"/api/cases/{case_id}").json()
+    assert detail["status"] == CaseStatus.SENT_SIMULATED.value
+    assert detail["outbound"]["body"] == "already answered"
+
+
+def test_a_duplicate_of_a_case_still_in_flight_reattaches(api_client, fake_temporal):
+    """Not-yet-settled cases keep the USE_EXISTING behaviour, so a lost first
+    request cannot leave a case that never gets processed."""
+    api_client.post("/api/cases", json=WIFI)
+
+    second = api_client.post("/api/cases", json=WIFI)
+
+    assert second.json()["deduplicated"] is True
+    # start_workflow was called again, but the fake mirrors USE_EXISTING and
+    # counts one start for the workflow id.
+    assert len(fake_temporal.started) == 1
+
+
 def test_unknown_reservation_is_rejected_before_any_workflow(api_client, fake_temporal):
     response = api_client.post(
         "/api/cases", json={"reservation_id": "nope", "message": "hello"}

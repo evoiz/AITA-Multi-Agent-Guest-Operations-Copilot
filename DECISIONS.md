@@ -183,6 +183,52 @@ same person are unrelated rows and repeat-guest history is structurally
 impossible. That was a deliberate scope call — the agents never needed it — and
 it is the next schema change if guest history matters.
 
+## 3d. Real authentication, and the four choices inside it
+
+The identity header from §3c identified an operator without authenticating
+them. It is now a password sign-in returning a short-lived HS256 token. Four
+decisions inside that are worth defending.
+
+**1. The token proves who; the database decides what.** `current_user` verifies
+the signature and then re-reads the user row. A role claim rides in the token,
+but only so the dashboard can render the right controls — authorization never
+reads it. The alternative, trusting the claim, is faster and stateless and
+means a demoted or dismissed operator keeps their rights until their token
+lapses. For a system where revoking someone's access is an operational event,
+waiting out a token is the wrong default, and one indexed lookup per request is
+a cheap price. A test holds the line: a viewer presenting a token whose claim
+says `admin` still gets 403.
+
+**2. `JWT_SECRET` has no default.** Shipping a shared example secret would mean
+every deployment that forgot to change it could be issued tokens by anyone who
+read the repository. Unset, the API generates a random key per process and
+warns that tokens will not survive a restart and will not work across replicas.
+That is a real cost, stated, instead of a fake-secure default.
+
+**3. Every sign-in failure is one message.** Wrong password, unknown email, no
+password set, deactivated account — all the same 401 and the same text, and the
+password check still runs when the account does not exist so timing does not
+answer what the message refuses to. The cost is a worse error message for an
+operator who mistyped their address; the benefit is that the API is not an
+account-enumeration oracle.
+
+**4. The admin credential lives in `.env`.** `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+are applied by the seed, so the account that can rewrite every policy the
+agents ground on is never a literal in this repository. With no password the
+account is created but cannot sign in, and the seed logs that rather than
+silently producing an unusable system.
+
+**The exposure that remains.** The dashboard keeps its token in
+`localStorage`, which any injected script can read. That is the standard MVP
+choice for a same-origin dashboard and it is the first thing production
+changes: Supabase Auth issues the token into an httpOnly cookie, and
+`decode_access_token` verifies against JWKS instead of a shared secret. Writing
+it down beats discovering it in a review.
+
+**What got simpler.** The `system@local` fallback account is gone. There is no
+longer an anonymous path into the case endpoints, so "who did this" has one
+answer everywhere instead of two.
+
 ## 4. Deterministic rules are separated from model judgment — in both directions
 
 Two pure-function gates sandwich the agents (`src/services/rules.py`):

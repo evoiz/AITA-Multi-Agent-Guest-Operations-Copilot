@@ -34,13 +34,23 @@ company's money depends on belongs here:
 If you find yourself asking a model to enforce a rule, put the rule here and
 let the model draft prose around it.
 
-## Identity identifies; it does not authenticate
+## Authentication
 
-- All of it goes through `src/routes/dependencies.py`. **Never read
-  `X-User-Email` anywhere else**, and never infer the actor from a request
-  body: `decided_by` used to live there and was removed for exactly that
-  reason. That one function is the seam real authentication replaces, so
-  keeping it the only reader is what makes the swap a one-file change.
+- All of it goes through `src/routes/dependencies.py` and
+  `src/core/security.py`. **Never parse an `Authorization` header anywhere
+  else**, and never infer the actor from a request body: `decided_by` used to
+  live there and was removed for exactly that reason. Keeping one reader is
+  what makes swapping in Supabase JWKS verification a one-file change.
+- **The token says who; the database says what.** Authorization reads the user
+  row, never the token's role claim — that claim exists so the UI can render
+  the right controls. A demotion must bite on the next request.
+- **A credential never leaves the repository layer.** `password_hash_for` is
+  the only way a hash is read and it has exactly one caller; the shaped user
+  carries `has_password` instead. If you add a user-shaped response, check it
+  the same way the test does — grep the body for `$2b$`.
+- **Every sign-in failure returns the same thing.** Do not add a "no such
+  account" branch, however helpful it looks: it turns the endpoint into an
+  account-enumeration oracle.
 - **Roles are enforced at the edge and re-checked where the decision is made.**
   The edge blocks the request; the controller re-checks because it is the layer
   that knows this call settles a case. Both, not either.

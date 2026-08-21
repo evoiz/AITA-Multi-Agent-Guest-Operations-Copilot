@@ -19,6 +19,7 @@
 10. [Data model](#10-data-model)
 11. [The API](#11-the-api)
 11b. [Onboarding: adding properties, policies, reservations and people](#11b-onboarding-how-new-properties-policies-reservations-and-people-are-added)
+11c. [Authentication: signing in](#11c-authentication-signing-in)
 12. [The dashboard](#12-the-dashboard)
 13. [Tests and evaluations](#13-tests-and-evaluations)
 14. [Security and production](#14-security-and-production)
@@ -911,6 +912,85 @@ endpoints refuse to act without a named person.
 
 ---
 
+## 11c. Authentication: signing in
+
+Operators sign in with an email and password and receive a short-lived HS256
+bearer token. `GET /health` is the only endpoint that does not require it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor O as Operator
+    participant UI as Dashboard
+    participant API as FastAPI
+    participant DB as users table
+
+    O->>UI: email + password
+    UI->>API: POST /api/auth/login
+    API->>DB: read the row and its bcrypt hash
+    API->>API: bcrypt.checkpw — same cost even when no account exists
+    API-->>UI: {access_token, expires_in, user}
+    Note over UI: token in localStorage
+
+    UI->>API: any request, Authorization: Bearer <token>
+    API->>API: verify signature, issuer, exp
+    API->>DB: re-read the user row
+    Note over API,DB: token says WHO · database says WHAT<br/>so a demotion bites on the next request
+    API-->>UI: 200, or 401 expired / 403 wrong role
+
+    UI->>UI: on 401 → discard token, show login
+```
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/login` | email + password → token (the only unauthenticated write) |
+| `GET` | `/api/auth/me` | restore a session, answered from the current user row |
+| `PUT` | `/api/admin/users/{id}/password` | an admin sets or replaces a password |
+
+### The four decisions inside it
+
+**The token proves who; the database decides what.** `current_user` verifies
+the signature, then re-reads the user row. The role claim in the token exists
+only so the dashboard can render the right controls — authorization never reads
+it. Trusting the claim would be faster and stateless, and would let a dismissed
+operator keep their rights until the token lapsed. A test pins the opposite: a
+viewer presenting a token that claims `admin` still gets 403.
+
+**`JWT_SECRET` has no default.** Unset, the API generates a random key per
+process and warns that tokens will not survive a restart or span replicas. A
+shared example secret would mean anyone who read the repository could mint
+tokens for every deployment that forgot to change it.
+
+**Every sign-in failure is one message.** Wrong password, unknown email, no
+password set, deactivated account — the same 401 and the same text, and the
+hash comparison still runs when the account does not exist so timing does not
+answer what the message refuses to.
+
+**The admin credential lives in `.env`.** `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+are applied by the seed, so the account that can rewrite every policy the
+agents ground on is never a literal in the repository. With no password the
+account exists but cannot sign in, and the seed says so rather than producing a
+silently unusable system.
+
+### Passwords
+
+bcrypt at cost 12, salted per password. The hash is read by exactly one
+repository method (`password_hash_for`) with exactly one caller; every shaped
+user object carries `has_password` instead. A test greps login, `/me` and the
+user list for `$2b$` and requires it absent.
+
+### The exposure that remains
+
+The dashboard keeps its token in `localStorage`, readable by any script
+injected into the page. That is the ordinary MVP choice for a same-origin
+dashboard, and it is the first thing production changes: Supabase Auth issues
+the token into an httpOnly cookie and `decode_access_token` verifies it against
+the published JWKS instead of a shared secret. Every call site and every role
+check stays as it is.
+
+
+---
+
 ## 12. The dashboard
 
 React + TypeScript + Vite. No router library — `App.tsx` holds `selectedCaseId`. All traffic goes through [frontend/src/api/client.ts](frontend/src/api/client.ts) alone.
@@ -935,7 +1015,8 @@ flowchart TB
 
 | Component | What it provides |
 |---|---|
-| `NewCaseForm` | three preset buttons for the required scenarios + a reservation picker + free text |
+| `LoginView` | the sign-in screen; every failure reads the same because the server refuses to say which half was wrong |
+| `NewCaseForm` | three preset buttons for the required scenarios + a reservation picker + free text — hidden from a viewer |
 | `CaseList` | the case table, polling every 3s, status and risk badges, empty and error states |
 | `CaseDetail` | guest message, reservation and property context card, proposed response, escalation reason, decision log, simulated send |
 | `DecisionPanel` | approve / edit-then-approve / reject — state-gated, with loading and error states |
@@ -965,7 +1046,7 @@ if (event.event_type === 'tool_result') {
 
 ## 13. Tests and evaluations
 
-149 tests in total: **141 with no key, no network and no server** (`make check`), 5 more for the Temporal workflow (`make check-all`, which downloads a test server), and 3 live evaluations against a real model.
+167 tests in total: **159 with no key, no network and no server** (`make check`), 5 more for the Temporal workflow (`make check-all`, which downloads a test server), and 3 live evaluations against a real model.
 
 | File | Count | What it protects |
 |---|---|---|
@@ -1134,6 +1215,7 @@ src/
 ├── main.py                    wiring: logging, lifespan, routers, the one error handler
 ├── core/
 │   ├── config.py              Settings from a single root .env
+│   ├── security.py            bcrypt hashing + JWT encode/decode
 │   ├── exceptions.py          expected failures: transient vs permanent
 │   └── logger.py              case-id contextvar + a filter that adds case=
 ├── enums/
@@ -1160,17 +1242,19 @@ src/
 │   ├── worker.py              python -m src.temporal.worker
 │   ├── client.py              cached client for the API + a connectivity probe
 │   └── shared.py              Pydantic payloads (free of SQLAlchemy and ADK)
-├── routes/                    HTTP only
+├── routes/                    HTTP only — cases, admin, auth
+│   └── dependencies.py        the one place a bearer token is verified
 ├── controllers/               use-case logic, never imports fastapi
 ├── stores/database/           models · repositories · session
 └── testing/fakes.py           FakeTemporalClient
 
-frontend/src/                  ← 1709 lines
+frontend/src/                  ← 2680 lines
 ├── App.tsx                    state + health badges
 ├── api/client.ts              the only module that knows the API exists
-└── components/                CaseList · CaseDetail · DecisionPanel · TracePanel · NewCaseForm · StatusBadge
+└── components/                LoginView · CaseList · CaseDetail · DecisionPanel
+                               TracePanel · NewCaseForm · AdminPanel · StatusBadge
 
-tests/                         ← 2225 lines · 149 tests
+tests/                         ← 2400 lines · 167 tests
 scripts/seed.py                idempotent seed data
 alembic/                       one migration
 ```
@@ -1208,6 +1292,25 @@ The approval timeout is a **flat 24 hours for every case, including urgent ones*
 **Q: If I asked you to add a new policy topic right now, what would you touch?**
 Nothing in the code — one row in `property_policies`, through `POST /api/admin/policies` or the dashboard's Onboarding tab. The agents read their topic vocabulary from the policies on file and receive it as input data, so the next case can use it. It was three code edits and a deploy until §11b; the change also removed a bug where an unrecognised topic caused the query to return *every* policy for the property.
 
+**Q: Your auth is a shared-secret JWT you issue yourself. Isn't that a toy?**
+It is a stand-in, and the shape is the point. Three properties make it worth
+defending: `JWT_SECRET` has no insecure default (unset, the key is random per
+process and the API says so); authorization reads the database rather than the
+token's role claim, so revoking someone bites on their next request instead of
+at token expiry; and every sign-in failure is one indistinguishable message so
+the endpoint is not an account-enumeration oracle. The one real exposure —
+the token in `localStorage` — is written down rather than discovered. Production
+replaces `decode_access_token` with JWKS verification against Supabase and moves
+the token into an httpOnly cookie; no call site or role check changes.
+
+**Q: Where does the admin password live?**
+`ADMIN_EMAIL` and `ADMIN_PASSWORD` in the root `.env`, applied by the seed, so
+the account that can rewrite every policy the agents ground on is never a
+literal in this repository. `.env` is gitignored; `.env.example` carries only
+placeholders for the synthetic seed accounts. With no password set the account
+exists but cannot sign in, and the seed logs that instead of producing a
+silently unusable system.
+
 **Q: What did the live run reveal that fake mode could not?**
 Three things: (1) that ADK forwards `output_schema` as `response_format` and Cohere rejects it — live mode was impossible before the capability gate; (2) that the model invents enum values and sends `null` for string fields — fixed by the instructions, after which malformed-JSON repairs stopped (a later run still needed one retry after an empty response, which is what the mechanism is for); (3) that a settled case could be rewound by a duplicate message — a genuine idempotency gap, now closed with a test.
 
@@ -1215,6 +1318,6 @@ Three things: (1) that ADK forwards `output_schema` as `response_format` and Coh
 
 ## A note on engineering honesty
 
-Every number in this document is measured, not estimated: 149 tests, 141 of them runnable with no key, no network and no server, 3 live evaluations passing in about 35 seconds, and — in the run recorded here — one repair attempt across the three scenarios, after an empty model response. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
+Every number in this document is measured, not estimated: 167 tests, 159 of them runnable with no key, no network and no server, 3 live evaluations passing in about 35 seconds, and — in the run recorded here — one repair attempt across the three scenarios, after an empty model response. The three scenarios were run through the complete Docker stack against a real Cohere model on a clean database, and approve, edit and simulated-send were exercised through the same endpoints the dashboard uses.
 
 Further reading: [README.md](README.md) for setup and architecture, [DECISIONS.md](DECISIONS.md) for trade-offs, risks and the production roadmap, [CONVENTIONS.md](CONVENTIONS.md) for the rules the code holds itself to, and [SYSTEM_AR.md](SYSTEM_AR.md) for this document in Arabic.

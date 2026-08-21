@@ -56,7 +56,7 @@ Temporal CLI: `brew install temporal` (or see temporal.io/setup).
 ### Tests
 
 ```bash
-make check        # every offline check: 141 tests, no API key, no network, no server
+make check        # every offline check: 159 tests, no API key, no network, no server
 make check-all    # also the Temporal workflow tests (downloads a test server once)
 make evals        # just the scenario evaluations + failure paths
 make live         # the scenarios against a real model (needs a key, see below)
@@ -64,13 +64,16 @@ make live         # the scenarios against a real model (needs a key, see below)
 
 ### Trying it out
 
-The dashboard has two tabs. **Cases** is the operator queue; **Onboarding** is
-where properties, policies, reservations and operators are created. The
-"acting as" picker in the header chooses which seeded operator you are, so role
-enforcement is visible: as the viewer, the decision buttons stop working.
+Sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD` from your `.env`. Two more
+accounts are seeded so role enforcement can be seen rather than described —
+`karim.ops@aurorastays.example` (operator) and `nadia.view@aurorastays.example`
+(viewer), both using `DEMO_USER_PASSWORD`. Sign in as the viewer and the
+decision buttons are gone and the Onboarding tab is hidden.
 
-On the Cases tab, the **Simulate an inbound guest message** panel has one button
-per required scenario. Click one, watch the case appear, open it to see the
+The dashboard has two tabs: **Cases** is the operator queue, **Onboarding**
+(admins only) is where properties, policies, reservations and operators are
+created. On the Cases tab, the **Simulate an inbound guest message** panel has
+one button per required scenario. Click one, watch the case appear, open it to see the
 reservation context, the proposed response, the escalation reason and the full
 agent/tool trace, then approve, edit or reject it.
 
@@ -193,9 +196,13 @@ decision trace for a case is one indexed query — that is what
 
 ### API
 
+Every endpoint below needs a bearer token — see *Authentication* after the
+table. `GET /health` is the only exception, because a load balancer has to
+reach it without credentials.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | status, model mode, Temporal connectivity |
+| `GET` | `/health` | status, model mode, Temporal connectivity (no token) |
 | `POST` | `/api/cases` | ingest a guest message (idempotent: 201 new, 200 duplicate) |
 | `GET` | `/api/cases?status=` | case list with status and risk |
 | `GET` | `/api/cases/{id}` | case, reservation context, response, escalation, outbound |
@@ -239,41 +246,95 @@ Two schema guards exist only because this API does: `UNIQUE(property_id, topic)`
 (two conflicting `check_in` rules would hand the Policy agent contradictory
 grounding, so the second one is a 409) and `CHECK(check_out > check_in)`.
 
-### Identity: who is acting
+### Authentication: signing in
 
-An operator is named in an `X-User-Email` header, resolved against the `users`
-table by one dependency in [src/routes/dependencies.py](src/routes/dependencies.py).
+Operators sign in with an email and password and get a short-lived bearer
+token. Everything except `GET /health` requires it.
 
-**This identifies; it does not authenticate.** Anyone who knows an operator's
-email can act as them. That is the assignment's permitted simplification, made
-explicit rather than hidden, and it is deliberately the *single* place real
-authentication plugs in: in production that function verifies a Supabase JWT
-and reads email, role and `company_id` from the token's claims. Every call site
-and every role check stays as it is.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/login` | email + password → `{access_token, expires_in, user}` |
+| `GET` | `/api/auth/me` | restore a session; answers from the *current* user row |
+| `PUT` | `/api/admin/users/{id}/password` | an admin sets or replaces a password |
 
-Two things it buys today:
+```bash
+TOKEN=$(curl -s localhost:8000/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"admin@aurorastays.example","password":"..."}' | jq -r .access_token)
 
-- **Attribution is an identity.** `approval_decisions` stores both
-  `decided_by_user_id` (a foreign key, so "everything Karim approved" is a
-  join) and `decided_by` (the email captured at decision time and never
-  updated, so the audit record cannot change meaning when a user is renamed or
-  deactivated).
-- **A client can no longer claim to be anyone.** `decided_by` used to be a
-  string in the request body; sending it now is rejected outright — the same
-  rule the agent tools apply to model-supplied ids, applied to the caller.
+curl -s localhost:8000/api/cases -H "Authorization: Bearer $TOKEN"
+```
+
+There is no logout endpoint. The token is stateless and short-lived, so signing
+out is the client discarding it; an endpoint that cannot actually invalidate
+anything would be theatre. Revocation that must bite immediately is handled
+below.
+
+#### The parts worth knowing
+
+- **Passwords are bcrypt hashes (cost 12) and never leave the server.** The
+  shaped user object carries `has_password`, not the hash; the hash is read by
+  exactly one repository method, used by exactly one caller. Grep any response
+  body for `$2b$` and it is not there — a test asserts that.
+- **A failed sign-in says one thing for every cause.** Wrong password, unknown
+  email, no password set, deactivated account: all `401 INVALID_CREDENTIALS`
+  with identical text, so the API cannot be used to find out who works here.
+  Verification still runs a hash comparison when the account does not exist, so
+  timing does not answer the question either.
+- **`JWT_SECRET` has no insecure default.** Leave it unset and the API
+  generates a random key for that process and logs a warning that tokens will
+  not survive a restart or span replicas. Safe by default, with the cost said
+  out loud rather than a shared guessable fallback.
+- **The token proves who; the database decides what.** `current_user` re-reads
+  the user row on every request, so deactivating someone or changing their role
+  applies on their *next* request rather than whenever their token lapses. That
+  is one indexed lookup per request, and it is the right trade when revoking
+  access is an operational event. The role also rides in the token, but only so
+  the dashboard can render the right controls — a viewer holding a token whose
+  claim says `admin` still gets a 403, and a test pins that.
 
 | Role | May |
 | --- | --- |
 | `viewer` | read cases and traces |
-| `operator` | also settle a case (approve / edit / reject) |
+| `operator` | also file and settle a case (approve / edit / reject) |
 | `admin` | also change reference data and manage operators |
 
-Un-identified requests to the *case* endpoints still work and are attributed to
-a seeded `system@local` operator — the MVP's open posture, but named rather
-than anonymous. The admin endpoints refuse to act without a person. Set
-`ADMIN_API_KEY` to additionally require an `X-Admin-Key` header on those
-routes; it is empty by default so the local demo needs no setup, and it is the
-first thing to set for any deployment someone else can reach.
+#### Where the admin credential lives
+
+`ADMIN_EMAIL` and `ADMIN_PASSWORD` in the root `.env`, applied by `make seed`.
+The account that can rewrite every policy is therefore never a literal in this
+repository. With no `ADMIN_PASSWORD` the account is still created — it simply
+cannot sign in, and the seed says so. `DEMO_USER_PASSWORD` does the same for
+the seeded operator and viewer, so role enforcement can be demonstrated by
+signing in as each.
+
+`.env` is gitignored. The values in `.env.example` are placeholders for the
+synthetic seed accounts, present only so `cp .env.example .env && docker
+compose up` gives a working sign-in — replace them before the API is reachable
+by anyone else.
+
+Optionally set `ADMIN_API_KEY` to require an `X-Admin-Key` header on the
+`/api/admin` routes as well: a second factor on reference-data writes, empty by
+default.
+
+#### Attribution
+
+`approval_decisions` stores both `decided_by_user_id` (a foreign key, so
+"everything Karim approved" is a join) and `decided_by` (the email captured at
+decision time and never updated, so the audit record cannot change meaning when
+someone is renamed or deactivated). The client cannot supply either: `decided_by`
+used to be a string in the request body and sending it now is rejected outright
+— the same rule the agent tools apply to model-supplied ids, applied to the
+caller.
+
+#### What production changes
+
+Supabase Auth issues the token instead of `POST /api/auth/login`, and
+`decode_access_token` verifies it against the published JWKS rather than a
+shared secret. `company_id` joins the claims and row-level security keys on it.
+The token also moves out of `localStorage` into an httpOnly cookie, which is
+the one real exposure in the current design. Every call site and every role
+check stays exactly as it is — see the RLS design below.
 
 ---
 
@@ -326,7 +387,7 @@ for the failure-path tests.
 
 ## Testing
 
-141 tests run with no key, no network and no server (`make check`); 146 with the Temporal suite (`make check-all`), and 3 more against a real model (`make live`):
+159 tests run with no key, no network and no server (`make check`); 164 with the Temporal suite (`make check-all`), and 3 more against a real model (`make live`):
 
 | Suite | What it protects |
 | --- | --- |
@@ -337,7 +398,7 @@ for the failure-path tests.
 | `tests/evals/test_failure_paths.py` | malformed agent output and a model timeout: case failed, nothing sent, transient errors still propagate to Temporal |
 | `tests/temporal/test_workflow.py` | workflow logic with mocked activities: happy path, safety short-circuit, rejection, time-skipped 24 h timeout, retry count |
 | `tests/api/test_admin_api.py` | onboarding CRUD, the duplicate-topic 409, inverted dates, role enforcement (401/403), and that no delete exists where it would erase an audit trail |
-| `tests/api/test_identity.py` | identity resolution, role gates on settling a case, attribution as an id plus an email snapshot, and a client's attempt to claim an identity in the body |
+| `tests/api/test_auth.py` | sign-in, indistinguishable failures, forged and expired tokens, a token whose role claim lies, immediate revocation on deactivation, and that no response ever carries a hash |
 | `tests/agents/test_tools.py` | the tools never widen a request, the property comes from the case and not the model, and adding a policy extends the agents' vocabulary |
 | `tests/agents/test_model_boundary.py` | which model gets built and what the agents are given — including the capability gate that keeps live mode working, and JSON extraction from fenced/prose-wrapped replies |
 | `tests/evals/test_scenarios_live.py` | the same behavioural assertions against a real model (`-m live`) |
@@ -376,8 +437,11 @@ All three live evals pass against Cohere `command-a-plus-05-2026` in ~41 s.
 - **Failures handled safely** — transient model errors propagate to Temporal's
   retry policy; contract breaches are non-retryable; a failed case is recorded
   as `failed` with no partial response and no outbound row.
-- **No secrets in git** — `.env` is gitignored, `.env.example` documents every
-  variable, and no key is committed.
+- **Passwords hashed, never echoed** — bcrypt at cost 12; the hash is read by
+  one repository method and appears in no response or log.
+- **No secrets in git** — `.env` is gitignored and holds the real admin
+  credential and signing key; `.env.example` documents every variable and
+  carries only placeholders for the synthetic seed accounts.
 
 ### Authentication in production (simplified in this MVP)
 

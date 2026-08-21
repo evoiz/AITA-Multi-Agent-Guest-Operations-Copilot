@@ -11,29 +11,33 @@ from src.core.exceptions import ApplicationError
 from src.core.logger import configure_logging, get_logger
 from src.enums.response_signal import ResponseSignal
 from src.routes.base import base_router
-from src.routes.chat import chat_router
-from src.stores.llm.factory import LLMProviderFactory
 
 settings = get_settings()
 configure_logging(log_level=settings.log_level)
 logger = get_logger(__name__)
 
 ERROR_STATUS_CODES: dict[ResponseSignal, int] = {
-    ResponseSignal.PROVIDER_NOT_CONFIGURED: status.HTTP_500_INTERNAL_SERVER_ERROR,
-    ResponseSignal.PROVIDER_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
-    ResponseSignal.PROVIDER_CAPABILITY_UNSUPPORTED: status.HTTP_501_NOT_IMPLEMENTED,
-    ResponseSignal.PROVIDER_ERROR: status.HTTP_502_BAD_GATEWAY,
+    ResponseSignal.CASE_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    ResponseSignal.RESERVATION_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    ResponseSignal.INVALID_CASE_STATE: status.HTTP_409_CONFLICT,
+    ResponseSignal.WORKFLOW_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ResponseSignal.AGENT_OUTPUT_INVALID: status.HTTP_502_BAD_GATEWAY,
+    ResponseSignal.MODEL_ERROR: status.HTTP_502_BAD_GATEWAY,
 }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # Fail loudly at boot on a misspelled provider name or a missing SDK,
-    # rather than on a client's first request. `resolve` looks the provider
-    # class up without constructing it, so this needs no credentials and
-    # opens no connection.
-    llm = LLMProviderFactory().resolve()
-    logger.info("LLM provider resolved", extra={"provider": llm.name})
+    # Temporal is optional at boot: the read-side API works without it, and
+    # ingestion reports WORKFLOW_UNAVAILABLE per-request if it stays down.
+    from src.temporal.client import try_connect
+
+    app.state.temporal_connected = await try_connect()
+    if not app.state.temporal_connected:
+        logger.warning(
+            "Temporal is not reachable at %s — case ingestion will fail until it is",
+            settings.temporal_address,
+        )
     yield
 
 
@@ -79,4 +83,7 @@ async def handle_application_error(
 
 
 app.include_router(base_router)
-app.include_router(chat_router)
+
+from src.routes.cases import cases_router  # noqa: E402  (import after app config)
+
+app.include_router(cases_router)

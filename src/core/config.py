@@ -1,8 +1,8 @@
 """Settings, read from exactly one `.env` at the repository root.
 
 The path is resolved from this file rather than from the working directory,
-so `uvicorn` from the repo root, `celery` from a subdirectory, `pytest`, and
-the Docker image all load the same file. There is no second `.env` anywhere in
+so `uvicorn` from the repo root, the Temporal worker, `pytest`, and the
+Docker image all load the same file. There is no second `.env` anywhere in
 the tree — Compose reads this one too, for both interpolation and the
 containers' environment.
 """
@@ -26,27 +26,30 @@ class Settings(BaseSettings):
         "CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"
     ] = "INFO"
 
-    # ------------------------------------------------------------ generation
-    llm_provider: str = "anthropic"
-    """Selects the provider the factory builds. Any registered name works."""
+    # ---------------------------------------------------------------- agents
+    model_mode: Literal["fake", "live"] = "fake"
+    """`fake` runs the deterministic FakeLlm so the whole pipeline (tools,
+    validation, Temporal, persistence) works with no API key. `live` uses
+    `agent_model` below."""
 
-    llm_model_id: str | None = None
-    """Overrides the provider's default. Required by providers that declare
-    no default (see `BaseLLMProvider.default_model_id`)."""
+    agent_model: str = "gemini-2.5-flash"
+    """Model for live mode. A name starting with `gemini` is passed to ADK
+    natively; anything else is wrapped in ADK's LiteLlm connector, so e.g.
+    `cohere/command-a-03-2025` works with a COHERE_API_KEY in the .env."""
 
-    llm_api_key: SecretStr | None = None
-    """Generic fallback, used when no provider-specific key is set. Enough on
-    its own for a single-vendor deployment."""
-
-    anthropic_api_key: SecretStr | None = None
-    openai_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    cohere_api_key: SecretStr | None = None
 
-    llm_max_tokens: int = Field(default=4096, gt=0)
-    llm_timeout_seconds: float = Field(default=120.0, gt=0)
-    llm_max_retries: int = Field(default=3, ge=0, le=10)
-    llm_retry_base_delay: float = Field(default=2.0, gt=0, le=300)
-    """Exponential backoff base in seconds: delay = base * 2 ** retry."""
+    agent_max_output_tokens: int = Field(default=2048, gt=0)
+
+    # --------------------------------------------------------------- temporal
+    temporal_address: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "guest-ops"
+    approval_timeout_hours: int = Field(default=24, gt=0)
+    """How long a workflow waits for a human decision before recording the
+    case as timed out."""
 
     # -------------------------------------------------------------- database
     database_url: str = (

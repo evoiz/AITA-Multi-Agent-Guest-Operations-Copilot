@@ -1,75 +1,39 @@
-"""Test doubles for every vendor boundary, with no SDK and no network.
+"""Test doubles that stand in for external systems.
 
-Shipped in `src/` rather than `tests/` on purpose: downstream packages and
-integration suites should be able to import the same fakes this project's own
-tests use, instead of writing slightly different ones.
+`FakeTemporalClient` mimics the two Temporal client calls the API makes —
+start_workflow and signalling a handle — and records them, so API tests can
+assert idempotent ingestion (one workflow start for two identical POSTs)
+without a Temporal server.
 """
 
 from __future__ import annotations
 
-from collections import deque
-from typing import Iterable, Iterator
-
-from src.stores.llm.protocols import (
-    FinishReason,
-    LLMRequest,
-    LLMResponse,
-    StreamChunk,
-)
+from dataclasses import dataclass, field
+from typing import Any
 
 
-class FakeLLMProvider:
-    """Returns queued responses and records every request it was given.
+@dataclass
+class FakeWorkflowHandle:
+    workflow_id: str
+    client: "FakeTemporalClient"
 
-    Satisfies `LLMClient` and `StreamingLLMClient` structurally, so it can be
-    handed to any call site that accepts one — and registered with
-    `register_provider` when a test needs the factory to produce it.
+    async def signal(self, name: Any, arg: Any = None) -> None:
+        self.client.signals.append((self.workflow_id, getattr(name, "__name__", str(name)), arg))
 
-        provider = FakeLLMProvider(responses=[LLMResponse(data={"ok": True})])
-        result = provider.complete(LLMRequest.single("hi"))
-        assert provider.requests[0].messages[0].content == "hi"
 
-    Queue an exception instance to simulate a transient failure:
+@dataclass
+class FakeTemporalClient:
+    started: list[dict[str, Any]] = field(default_factory=list)
+    signals: list[tuple[str, str, Any]] = field(default_factory=list)
+    known_workflow_ids: set[str] = field(default_factory=set)
 
-        FakeLLMProvider(responses=[ProviderRateLimitError("slow down")])
-    """
+    async def start_workflow(self, workflow: Any, arg: Any = None, *, id: str, task_queue: str, **kwargs: Any) -> FakeWorkflowHandle:
+        # Mirrors id_conflict_policy=USE_EXISTING: a second start with the
+        # same id attaches instead of erroring, and is not counted as new.
+        if id not in self.known_workflow_ids:
+            self.known_workflow_ids.add(id)
+            self.started.append({"id": id, "task_queue": task_queue, "arg": arg})
+        return FakeWorkflowHandle(workflow_id=id, client=self)
 
-    name = "fake"
-    supports_streaming = True
-
-    def __init__(
-        self,
-        settings: object | None = None,
-        responses: Iterable[LLMResponse | Exception] | None = None,
-    ) -> None:
-        self.settings = settings
-        self.requests: list[LLMRequest] = []
-        self._responses: deque[LLMResponse | Exception] = deque(responses or ())
-
-    def queue(self, *responses: LLMResponse | Exception) -> None:
-        self._responses.extend(responses)
-
-    def complete(self, request: LLMRequest) -> LLMResponse:
-        self.requests.append(request)
-
-        if not self._responses:
-            return LLMResponse(
-                data={} if request.json_schema is not None else None,
-                text="fake response",
-                provider=self.name,
-                model="fake-model",
-                finish_reason=FinishReason.STOP,
-            )
-
-        nxt = self._responses.popleft()
-        if isinstance(nxt, Exception):
-            raise nxt
-        return nxt
-
-    def stream(self, request: LLMRequest) -> Iterator[StreamChunk]:
-        """Emit the response one word at a time, then the final chunk — the
-        same contract a real provider's stream obeys."""
-        response = self.complete(request)
-        for word in (response.text or "").split():
-            yield StreamChunk(text=word + " ")
-        yield StreamChunk(done=True, response=response)
+    def get_workflow_handle(self, workflow_id: str) -> FakeWorkflowHandle:
+        return FakeWorkflowHandle(workflow_id=workflow_id, client=self)

@@ -16,12 +16,12 @@ alembic>=1.14,<2.0
 # The binary wheel avoids needing libpq headers at install time.
 psycopg[binary]>=3.2,<4.0
 
-# ---- model providers -------------------------------------------------------
-# Only the vendor named by LLM_PROVIDER (and EMBEDDING_PROVIDER) needs to be
-# installed: the factories import provider modules lazily, so an uninstalled
-# SDK for a vendor you do not run is never imported and cannot break startup.
-#
-# Uncomment a line when you switch providers.
-# anthropic>=0.40
-# openai>=1.60
-google-genai>=1.0
+# ---- agents ----------------------------------------------------------------
+# Google ADK is the agent framework and the model boundary. Gemini is the
+# default live model (google-genai comes with the ADK); litellm lets ADK run
+# any other vendor (e.g. cohere/...) behind the same agents.
+google-adk>=1.18,<2.0
+litellm>=1.70
+
+# ---- workflow --------------------------------------------------------------
+temporalio>=1.18,<2.0

@@ -1,6 +1,12 @@
+import os
+
 import pytest
 
-from src.core.config import Settings, get_settings
+# Tests must never depend on a developer's .env: force fake mode before any
+# src import reads Settings.
+os.environ.setdefault("MODEL_MODE", "fake")
+
+from src.core.config import Settings, get_settings  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -15,8 +21,4 @@ def _isolated_settings_cache():
 @pytest.fixture
 def settings() -> Settings:
     """Settings that do not depend on a `.env` being present."""
-    return Settings(
-        llm_provider="anthropic",
-        llm_api_key="test-key",
-        llm_model_id="test-model",
-    )
+    return Settings(model_mode="fake")

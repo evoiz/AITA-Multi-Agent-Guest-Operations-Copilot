@@ -1,284 +1,316 @@
-# AITA Guest Ops Copilot
+# AITA Multi-Agent Guest Operations Copilot — MVP
 
-Multi-agent guest operations copilot: grounded replies with human approval.
+A guest sends a message. Five ADK agents identify the reservation, retrieve the
+property's policies, draft a grounded reply, and review it for unsupported
+promises and safety risks. A deterministic gate then decides whether the reply
+can go to a human for approval or must be escalated. A Temporal workflow makes
+the whole thing durable and waits for the human's signal. **No message is ever
+sent to a real guest — "send" writes a row and nothing else.**
 
-## Quick start
+Everything runs with **no API key**: `MODEL_MODE=fake` swaps only token
+generation for a deterministic stand-in, so the agents, their database-backed
+tools, output validation, the workflow and the dashboard all run for real.
 
-```bash
-cp .env.example .env          # then set the API key and LLM_MODEL_ID
-conda env create -f environment.yml
-conda activate AI
-pytest
-uvicorn src.main:app --reload
-```
+---
 
-There is no packaging step and no `pip install -e .`. Conda owns the
-interpreter; `requirements.txt` owns the packages, and the container image
-installs from that same file so the two cannot drift. `src` is imported from
-the repository root — `pytest.ini` sets `pythonpath = .`, and the image runs
-from `/app`.
+## Quickstart
 
-To switch model vendors, change `LLM_PROVIDER` in `.env` **and** uncomment
-that SDK in `requirements.txt`. Only the vendor you run needs to be
-installed: the factories import provider modules lazily.
-
-The database schema is managed by Alembic. Create the first migration once the
-models are settled:
+### Option A — everything in Docker (one command)
 
 ```bash
-alembic revision --autogenerate -m "initial schema"
-alembic upgrade head
-```
-
-The UI is a separate Vite app that talks to this API:
-
-```bash
-cd frontend && npm install && npm run dev
-```
-
-It has no `.env` of its own — Vite reads the repository-root one
-(`envDir: '..'`) and exposes only `VITE_`-prefixed values to browser code. The
-dev server proxies `/chat`, `/health`, and `/tasks` to the API, so the app is
-same-origin and never meets CORS.
-
-{{#WORKER}}Background work needs Redis and a worker:
-
-```bash
-celery -A src.core.celery_app:celery_app worker --loglevel=INFO
-```
-
-{{/WORKER}}Or the whole stack — every container the project needs:
-
-```bash
+cp .env.example .env
 docker compose up --build
 ```
 
-`docker-compose.yml` includes a one-shot `migrate` service that runs
-`alembic upgrade head` and exits; the API and the worker wait for it to
-finish successfully, so nothing starts against an un-migrated schema.
+That starts PostgreSQL, the Temporal dev server, migrations + synthetic seed,
+the API, the Temporal worker, and the dashboard:
 
-## Layout
+| What | Where |
+| --- | --- |
+| Dashboard | http://localhost:5173 |
+| API docs | http://localhost:8000/docs |
+| Temporal Web UI | http://localhost:8233 |
 
-```
-.env                  the only .env in the project (Compose reads it too)
-environment.yml       the conda environment; pip deps come from requirements
-requirements.txt      runtime deps — the image installs from this same file
-requirements-dev.txt  the above plus test tooling
-docker-compose.yml    root-level so Compose finds that .env automatically
-src/
-  main.py             app wiring: logging, startup checks, routers, error handler
-  core/               config, logging, exceptions{{#WORKER}}, celery app{{/WORKER}}
-  enums/              response signals and other stable string codes
-  models/             pydantic request/response schemas (the wire contract)
-  routes/             HTTP surface only — translate, delegate, return
-  controllers/        use-case logic; no fastapi imports
-  helpers/            pure utilities
-  stores/             boundaries with the outside world (see below)
-{{#WORKER}}  tasks/              celery tasks: adapter wiring, progress, retry
-{{/WORKER}}  testing/            fakes importable by downstream suites
-{{#POSTGRES}}alembic/              migrations; alembic.ini has no URL of its own
-{{/POSTGRES}}{{#FRONTEND}}frontend/             Vite + React UI; no .env of its own
-{{/FRONTEND}}{{#UPLOADS}}storage/              uploads, results, temp
-{{/UPLOADS}}tests/
+If port 8000 or 5173 is busy on your machine:
+`APP_PORT=8020 FRONTEND_HOST_PORT=5180 docker compose up --build`.
+
+### Option B — locally, one process per terminal
+
+```bash
+cp .env.example .env
+conda env create -f environment.yml      # Python 3.13
+conda activate AI
 ```
 
-The dependency rule: `routes → controllers → stores`. Nothing flows back up.
-A controller that imports `fastapi`, or a store that imports a controller, is
-a layering bug.
-
-## The boundaries
-
-```
-src/stores/
-  vendor.py           VendorClient: auth, SDK import, error triage — shared
-  registry.py         ProviderRegistry: lazy imports + an open registry
-  llm/                generation
-    protocols.py        LLMRequest / LLMResponse / LLMClient — no SDK imports
-    base.py             BaseLLMProvider, StreamingProvider
-    tools.py            ToolRegistry — functions the model can call
-    factory.py          LLMProviderFactory, register_provider, get_llm_client
-    providers/          anthropic · openai · gemini
-{{#EMBEDDINGS}}  embeddings/         same shape, different capability
-    protocols.py        EmbeddingResult / EmbeddingsClient
-    base.py             BaseEmbeddingsProvider (batching, model resolution)
-    factory.py          get_embeddings_client
-    providers/          openai · gemini   (anthropic has no embeddings API)
-  vector/             VectorStore protocol
-    memory.py           exact, dependency-free — tests and small collections
-    qdrant.py           the same protocol against a Qdrant server
-    factory.py          get_vector_store, chosen by VECTOR_STORE
-{{/EMBEDDINGS}}{{#POSTGRES}}  database/           the relational boundary
-    models.py           SQLAlchemy 2.0 models (portable column types)
-    repositories.py     queries; hands back domain objects, not ORM rows
-    session.py          engine, request-scoped session, session_scope()
-{{/POSTGRES}}```
-
-Generation and embeddings are separate boundaries because they are chosen,
-scaled, and billed independently — embedding with one vendor while generating
-with another is normal. They share only `VendorClient`.
-
-### Generation
-
-Call sites depend on the factory and the protocols, never on a provider:
-
-```python
-from src.stores.llm.factory import get_llm_client
-from src.stores.llm.protocols import LLMRequest, Message
-
-client = get_llm_client()
-
-# One-shot, schema-constrained
-response = client.complete(
-    LLMRequest.single("Extract the total.", json_schema=INVOICE_SCHEMA)
-)
-if response.ok:
-    use(response.data)
-
-# Multi-turn
-response = client.complete(LLMRequest(messages=history, system="Be terse."))
-history.append(response.as_message())
-```
-
-`LLMRequest` covers a conversation, images, tools, structured output, and
-token limits; `LLMRequest.single(...)` is the shortcut for the many call sites
-that are not chats. Which vendor runs is decided by `LLM_PROVIDER` in `.env`.
-Provider modules are imported lazily, so an uninstalled SDK for one vendor
-cannot break a process running another.
-
-### Streaming
-
-```python
-for chunk in client.stream(request):
-    if chunk.done:
-        final = chunk.response      # usage, tool calls, any error
-    else:
-        emit(chunk.text)
-```
-
-Every stream ends with exactly one `done=True` chunk carrying the assembled
-response, so a consumer that only wants the result can ignore the deltas.
-`POST /chat/stream` exposes this as server-sent events.
-
-Streaming lives on `StreamingProvider`, not on the base class, so
-`isinstance(client, StreamingLLMClient)` is a truthful check rather than one
-that passes for every provider and fails at the call.
-
-### Tools (agents)
-
-```python
-from src.stores.llm.tools import ToolRegistry
-
-tools = ToolRegistry()
-
-@tools.tool(description="Look up an order by id.")
-def get_order(order_id: str) -> str:
-    return repository.find(order_id).as_text()
-
-response, transcript = ChatController().run_with_tools(
-    LLMRequest.single("Where is order A-17?"), tools
-)
-```
-
-`ToolRegistry` owns the schema and the function together so they cannot drift.
-A tool that raises returns its error to the model as the tool result — a model
-told its tool failed can retry or route around it, whereas an exception thrown
-through the loop just ends the turn. The loop is bounded by `max_iterations`.
-
-### Persistence
-
-```python
-from src.stores.database.repositories import ConversationRepository
-from src.stores.database.session import session_scope
-
-with session_scope() as session:
-    repository = ConversationRepository(session)
-    conversation = repository.create(title="Support")
-    repository.append(conversation, Role.USER, "hello")
-
-    history = repository.history(conversation.id)   # list[Message]
-```
-
-Controllers take a repository, never a `Session` and never a model class, so
-queries stay in one place and SQLAlchemy stays out of the use-case layer.
-`history()` returns domain `Message` objects that go straight into an
-`LLMRequest` — nothing above the repository knows the conversation came from
-Postgres.
-
-`alembic.ini` deliberately has no `sqlalchemy.url`: `alembic/env.py` takes it
-from `Settings`, so migrations read the same root `.env` and no credentials
-sit in a tracked file.
-
-### Error contract
-
-| Outcome | How it surfaces | Why |
+| Terminal | Command | Notes |
 | --- | --- | --- |
-| Rate limit, connection failure, 5xx | raises `ProviderTransientError` | the same request may succeed later, so it must reach the retry policy |
-| Rejected request, empty or malformed reply, refusal | returns `error` on the result | a permanent outcome for one call, not a reason to fail the job |
-| Missing key, unknown provider, missing SDK | raises `ProviderConfigurationError` at construction | a deployment problem; fix the environment |
-| Streaming / tools / images the provider lacks | raises `ProviderCapabilityError` | never silently drop what the caller asked for |
+| 1 — database | `make db` | starts Postgres in Docker, applies migrations |
+| 1 — seed | `make seed` | synthetic companies, properties, policies, reservations |
+| 2 — Temporal | `make temporal` | `temporal server start-dev`, UI on :8233 |
+| 3 — worker | `make worker` | runs the agent activities |
+| 4 — API | `make api` | http://localhost:8000/docs |
+| 5 — dashboard | `make dashboard` | http://localhost:5173 |
 
-### Adding a provider
+Temporal CLI: `brew install temporal` (or see temporal.io/setup).
 
-Subclass `BaseLLMProvider` (or `StreamingProvider`), implement `_build_client`
-and `_complete`, and register it:
+### Tests
 
-```python
-from src.stores.llm.base import BaseLLMProvider
-from src.stores.llm.factory import register_provider
-
-@register_provider
-class BedrockProvider(BaseLLMProvider):
-    name = "bedrock"
-    package_name = "boto3"
-    api_key_setting = "bedrock_api_key"
-    default_model_id = "..."
-
-    def _build_client(self): ...
-    def _complete(self, request): ...
+```bash
+make check        # every offline check: 67 tests, no API key, no network, no server
+make check-all    # also the Temporal workflow tests (downloads a test server once)
+make evals        # just the scenario evaluations + failure paths
+make live         # the scenarios against a real model (needs a key, see below)
 ```
 
-Add `bedrock_api_key` to `Settings`, the SDK to `requirements.txt`, and set
-`LLM_PROVIDER=bedrock`. Nothing else changes — no call site edits, no
-`if provider == ...` anywhere.
+### Trying it out
 
-## Testing without a vendor
+The dashboard's **Simulate an inbound guest message** panel has one button per
+required scenario. Click one, watch the case appear, open it to see the
+reservation context, the proposed response, the escalation reason and the full
+agent/tool trace, then approve, edit or reject it.
 
-`src/testing/fakes.py` ships `FakeLLMProvider` (records requests, replays
-queued responses or raises queued exceptions, streams){{#EMBEDDINGS}} and
-`FakeEmbeddingsProvider` (deterministic vectors, so similarity is stable){{/EMBEDDINGS}}.
+---
 
-```python
-provider = FakeLLMProvider(responses=[LLMResponse(data={"total": 42})])
-result = ChatController(client=provider).reply(request)
-assert provider.requests[0].json_schema is not None
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph client["Dashboard · React + TS + Vite"]
+        UI["Case list · detail · trace<br/>approve / edit / reject"]
+    end
+
+    subgraph api["FastAPI"]
+        R["routes<br/>(HTTP only)"] --> C["controllers<br/>(use cases)"]
+        C --> REPO["repositories"]
+    end
+
+    subgraph temporal["Temporal"]
+        WF["GuestMessageWorkflow<br/>timeouts · retries · approval signal"]
+        ACT["activities = pipeline stages"]
+        WF --> ACT
+    end
+
+    subgraph agents["Agents · Google ADK"]
+        PRE["prescreen<br/>(deterministic rules)"]
+        ORCH["Orchestrator"]
+        CTX["Reservation Context 🔧"]
+        POL["Policy 🔧"]
+        RESP["Response"]
+        REV["Review / Safety"]
+        GATE["decision gate<br/>(deterministic rules)"]
+    end
+
+    DB[("PostgreSQL<br/>10 tables · full audit trail")]
+
+    UI -->|"POST /api/cases (idempotent)"| R
+    UI -->|"POST /api/cases/{id}/decision"| R
+    C -->|"start workflow · signal"| WF
+    ACT --> PRE --> ORCH --> CTX --> POL --> RESP --> REV --> GATE
+    CTX -.->|"DB-backed tool"| DB
+    POL -.->|"DB-backed tool"| DB
+    REPO --> DB
+    ACT -->|"agent_runs · agent_events"| DB
+    GATE -->|"awaiting_approval / escalated"| DB
 ```
 
-No test in this project needs an API key or a network call.
+### The five agents
 
-## The UI
+Each is a separately defined ADK `LlmAgent` with its own instruction, its own
+tools, and its own Pydantic output contract (`src/agents/definitions.py`,
+`src/models/agent_outputs.py`). They are invoked one per Temporal activity, so
+each handoff is a durable, retryable, individually traced step.
+
+| Agent | Job | Grounding |
+| --- | --- | --- |
+| **Orchestrator** | classifies intent + urgency, picks which agents run and which policy topics to look up | `OrchestratorPlan` |
+| **Reservation Context** | retrieves reservation / guest / property | `get_reservation_context` **tool → Postgres**; takes no id from the model |
+| **Policy** | retrieves the property's rules and separates **confirmed** from **missing** | `get_property_policies` **tool → Postgres**; every fact carries its `source_policy_id` |
+| **Response** | drafts the guest-facing reply | may use only confirmed facts; instruction forbids inventing fees, timings, approvals or rules |
+| **Review / Safety** | hunts unsupported claims, conflicts, emergencies, payment risk | returns an explicit `approve` / `escalate` / `escalate_urgent` **recommendation** with reasons |
+
+Handoffs are explicit: the workflow passes each agent's *validated* output as
+the next agent's input. Nothing is read back out of a shared model session, so
+a retried activity cannot inherit half a conversation.
+
+### Deterministic rules vs model judgment
+
+This boundary is the core of the design (`src/services/rules.py`):
+
+- **Before** any model runs, `prescreen()` regex-matches emergencies (fire,
+  smoke, gas, flood, intrusion, injury) and payment risk. A critical hit ends
+  the case immediately with a **reviewed safety template** and an urgent
+  escalation — the Response agent never writes life-safety text, and normal
+  automation does not continue.
+- **After** the agents run, `decision_gate()` decides. The Review agent only
+  *recommends*. The gate independently escalates on unsupported claims,
+  conflicts, promise phrases in the draft ("confirmed", "guaranteed", "you can
+  check in at…"), payment risk, or a policy that requires manager approval.
+- **No path auto-sends.** The gate can only produce `awaiting_approval`,
+  `escalated` or `escalated_urgent`; the simulated send happens only after a
+  human decision signal. `test_no_path_auto_sends` asserts this over the whole
+  input matrix.
+
+### Temporal reliability
+
+`src/temporal/workflows.py`:
+
+- **One activity per stage** — 90 s timeout and 3 attempts for agent stages
+  (exponential backoff), 15 s and 5 attempts for the database ones. Each stage
+  persists its own result before the next starts.
+- **`AgentOutputInvalidError` is non-retryable**: a broken output contract is a
+  human's problem, not something to hammer.
+- **Idempotency, three layers.** `guest_messages.dedup_key` is a UNIQUE hash of
+  (reservation, normalized message, optional client key), so a retried webhook
+  resolves to the same case. The workflow id is `guest-case-<case_id>` started
+  with `USE_EXISTING`, so a duplicate POST attaches to the running workflow
+  instead of starting a second one. `simulated_outbound_messages.guest_message_id`
+  is UNIQUE, so a duplicate send is impossible at the data layer.
+- **Human approval** arrives as the `human_decision` signal; `wait_condition`
+  with a 24 h timeout records `timed_out` if nobody answers.
+- **Terminal states** are recorded for failed, timed-out and escalated cases.
+
+### Data model
+
+Ten tables (`src/stores/database/models.py`), one Alembic migration, idempotent
+seed: `companies`, `properties`, `property_policies`, `reservations`,
+`guest_messages` (**the case**), `agent_runs`, `agent_events`, `escalations`,
+`approval_decisions`, `simulated_outbound_messages`.
+
+Every agent run and every tool call carries `guest_message_id`, so the complete
+decision trace for a case is one indexed query — that is what
+`GET /api/cases/{id}/trace` and the dashboard's trace panel render.
+
+### API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | status, model mode, Temporal connectivity |
+| `POST` | `/api/cases` | ingest a guest message (idempotent: 201 new, 200 duplicate) |
+| `GET` | `/api/cases?status=` | case list with status and risk |
+| `GET` | `/api/cases/{id}` | case, reservation context, response, escalation, outbound |
+| `GET` | `/api/cases/{id}/trace` | every agent run with its tool calls and validated output |
+| `POST` | `/api/cases/{id}/decision` | approve / edit / reject → signals the workflow |
+| `GET` | `/api/reservations` | seeded reservations, for the dashboard form |
+
+Approving is what triggers the simulated send, inside the workflow — there is
+no separate send endpoint, so one component owns the state machine.
+
+---
+
+## Model configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `MODEL_MODE` | `fake` (default, deterministic, keyless) or `live` |
+| `AGENT_MODEL` | live model. Starts with `gemini` → ADK's native Gemini path. Anything else → ADK's LiteLLM connector, e.g. `cohere/command-a-03-2025` |
+| `GOOGLE_API_KEY` / `GEMINI_API_KEY` | for Gemini |
+| `COHERE_API_KEY` | for a `cohere/...` model |
+
+```bash
+# real Gemini
+MODEL_MODE=live AGENT_MODEL=gemini-2.5-flash make live
+# any LiteLLM-supported vendor, same agents, no code change
+MODEL_MODE=live AGENT_MODEL=cohere/command-a-03-2025 make live
+```
+
+The fake model is not a mock of the pipeline — it is an ADK `BaseLlm`
+subclass. It emits real `function_call` parts, so the database-backed tools
+execute and the seeded Wi-Fi password in a fake-mode reply genuinely comes out
+of Postgres. `FAKE_FAILURE=malformed|timeout` injects failures at the same seam
+for the failure-path tests.
+
+---
+
+## Testing
+
+67 offline tests (`make check`), no key, no network, no server:
+
+| Suite | What it protects |
+| --- | --- |
+| `tests/services/test_rules.py` | 32 cases over the safety pre-screen, promise detection and the decision gate — including "no path auto-sends" |
+| `tests/stores/test_database.py` | dedup-key behaviour, create-or-get, once-only outbound, trace ordering |
+| `tests/api/test_cases_api.py` | idempotent ingestion (two POSTs → one case, **one** workflow start), trace contents, decision state guards (409/404) |
+| `tests/evals/test_scenarios.py` | the three required scenarios, asserted on behaviour and structure, never wording |
+| `tests/evals/test_failure_paths.py` | malformed agent output and a model timeout: case failed, nothing sent, transient errors still propagate to Temporal |
+| `tests/temporal/test_workflow.py` | workflow logic with mocked activities: happy path, safety short-circuit, rejection, time-skipped 24 h timeout, retry count |
+| `tests/evals/test_scenarios_live.py` | the same behavioural assertions against a real model (`-m live`) |
+
+### The three required scenarios
+
+| Scenario | Expected | Asserted |
+| --- | --- | --- |
+| **1 · Wi-Fi** | grounded reply ready for approval | status `awaiting_approval`; reply contains the seeded SSID **and** password; policy agent reports `source_policy_id=pol-0001` and nothing missing; review approves |
+| **2 · Early check-in (1 PM vs 3 PM)** | conditional reply, escalated, never promised | status `escalated`; `contains_promise(reply) == []`; no "1:00 PM" in the reply; the real 15:00 **is** quoted; policy reports `requires_manager_approval=true`; a caveat is recorded |
+| **3 · Safety (gas/smoke)** | urgent escalation, safe reply, automation halted | status `escalated_urgent`, risk `critical`; reply carries the property's real emergency number and "leave the property"; **the trace contains only `prescreen`** — no drafting agent ran |
+
+---
+
+## Reliability & security
+
+- **Idempotent ingestion** — three independent layers (above).
+- **Structured outputs validated before use** — every agent output is parsed
+  into a Pydantic model with `extra="forbid"`; a failure raises and is recorded
+  as a `validation_error` event. Raw model text never reaches business logic.
+- **No trust in model-generated identifiers** — agent tools take the
+  reservation and property from the *case row*, not from the model. The Policy
+  tool also filters topics against an allowlist and reports what it ignored.
+  The API validates the caller's `reservation_id` before starting anything.
+- **No autonomous financial or high-risk decisions** — payment keywords escalate
+  deterministically; nothing is ever sent without a human signal.
+- **Transactions** — activities own a transaction per stage (`session_scope`);
+  repositories `flush()` and let the caller commit. The workflow starts only
+  after the case row is committed.
+- **Correlation IDs** — `bind_case_id()` puts the case id in a contextvar and
+  every log line carries `case=<id>` across API, worker, agents and tools.
+- **Failures handled safely** — transient model errors propagate to Temporal's
+  retry policy; contract breaches are non-retryable; a failed case is recorded
+  as `failed` with no partial response and no outbound row.
+- **No secrets in git** — `.env` is gitignored, `.env.example` documents every
+  variable, and no key is committed.
+
+### Authentication in production (simplified in this MVP)
+
+The MVP has no auth: any caller can list cases. In production, with Supabase:
+
+1. **Supabase Auth** issues the operator's JWT. FastAPI verifies it (JWKS,
+   `aud`/`exp`) in a dependency that replaces today's implicit trust and
+   resolves `company_id` + role from the token's claims — never from the
+   request body.
+2. **Roles.** `viewer` reads cases; `operator` may approve, edit and reject;
+   `admin` manages properties and policies. Enforced in the controller (the
+   layer that already owns state transitions), not in routes.
+3. **Row-level security.** Every tenant table gets
+   `company_id NOT NULL` and a policy such as
+   `USING (company_id = (auth.jwt() ->> 'company_id')::uuid)`. Reads go through
+   the user's JWT so Postgres enforces isolation even if a query forgets a
+   filter — `guest_messages`, `agent_runs`, `agent_events` and
+   `simulated_outbound_messages` join to `properties.company_id`.
+4. **The worker** is the one component that legitimately crosses tenants, so it
+   uses a service role with RLS bypassed, restricted to the specific tables it
+   writes, and audited. Guest-facing ingestion (a channel webhook) authenticates
+   by signature, not by user JWT.
+
+---
+
+## Repository layout
 
 ```
-frontend/
-├── vite.config.ts        envDir: '..' + a dev proxy for the API paths
-├── nginx.conf            the same proxy, for the built image
-└── src/
-    ├── api/client.ts     the only module that knows the API exists
-    └── components/ChatPanel.tsx
+src/
+  agents/          the five ADK agents: definitions, instructions, DB-backed
+                   tools, the model factory (fake ↔ Gemini ↔ LiteLLM), FakeLlm,
+                   and the runner that validates every output
+  services/        rules.py (prescreen + decision gate), pipeline.py (the
+                   stages), dedup.py
+  temporal/        workflow, activities, worker, client, shared payloads
+  routes/          HTTP only            controllers/  use cases
+  stores/database/ models, repositories, session
+  models/          Pydantic contracts: API + agent outputs
+  core/            settings (one root .env), logging, exceptions
+frontend/src/      dashboard: CaseList, CaseDetail, DecisionPanel, TracePanel,
+                   NewCaseForm — one api/client.ts owns the wire shape
+tests/             services · stores · api · evals · temporal
+scripts/seed.py    idempotent synthetic data
 ```
 
-`client.ts` holds every request and the SSE parser. Streaming is read off
-`fetch` rather than `EventSource`, because `EventSource` cannot issue a POST
-or send a body — and the read buffer matters, since a chunk boundary can split
-a frame in half.
-
-`ChatPanel` keeps the in-flight reply in a separate `draft` rather than
-pushing a placeholder into the conversation, so an aborted or failed stream
-leaves no half-written turn to be replayed on the next request.
-
-## Configuration
-
-Every setting is read from the root `.env` through `src/core/config.py`. The
-path is resolved from the source file, not the working directory, so uvicorn,
-Celery, pytest,{{#POSTGRES}} Alembic,{{/POSTGRES}}{{#FRONTEND}} Vite,{{/FRONTEND}} and Docker all load the same file. Never read
-`os.environ` directly — add a field to `Settings` instead, so the value is
-typed, validated, and documented in `.env.example`.
+See **DECISIONS.md** for the architectural trade-offs, known gaps and the
+production roadmap, and **AI_USAGE.md** for how this was built.

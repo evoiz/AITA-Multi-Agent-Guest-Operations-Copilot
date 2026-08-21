@@ -1,130 +1,99 @@
 # AITA Guest Ops Copilot — working notes
 
+Conventions this codebase holds itself to. See README.md for how to run it and
+DECISIONS.md for why it is shaped this way.
+
 ## Layering
 
 `routes → controllers → stores`. Dependencies point one way.
 
 - **routes/** — HTTP only. Parse, delegate to a controller, return a model.
-  Raise `ApplicationError` subclasses; do not build error payloads (the
-  handler in `src/main.py` owns status codes).
+  Raise `ApplicationError` subclasses; do not build error payloads (the handler
+  in `src/main.py` owns the status-code table).
 - **controllers/** — use-case logic. Must not import `fastapi`.
-- **stores/** — boundaries with the outside world. Must not import
-  controllers or routes.
-- **models/** — the wire contract. Keep it distinct from
-  `stores.llm.protocols`: the API shape should survive a vendor change.
+- **stores/** — boundaries with the outside world (the database). Must not
+  import controllers or routes.
+- **services/** — pure domain logic (`rules.py`) and the case pipeline. No
+  HTTP, no Temporal imports.
+- **models/** — Pydantic contracts. `models/cases.py` is the wire shape;
+  `models/agent_outputs.py` is what every agent must produce.
 
-## The store boundaries are the extension points
+## Deterministic rules and model judgment do not mix
 
-Everything vendor-specific lives in a `providers/` package. Elsewhere, depend
-on a factory and a protocol only.
+`src/services/rules.py` is code, not prompts. Anything a guest's safety or the
+company's money depends on belongs here:
 
-- Never `import anthropic` (or `openai`, or `google.genai`) outside a provider
-  module. Provider modules are imported lazily by the registries; a direct
-  import makes an optional dependency mandatory for everyone.
-- Never branch on the provider name in application code. If behaviour must
-  differ per vendor, that is a base-class hook or a capability flag, not an
-  `if`.
-- Generation and embeddings are separate boundaries on purpose. They share
-  `VendorClient` (auth, SDK import, error triage) and nothing else — do not
-  give an embeddings provider a `complete()`, or an LLM provider an `embed()`.
-- Adding a vendor = a new module in `providers/` + a registry entry (or
-  `@register_provider`) + a `Settings` key field + a line in
-  `requirements.txt`. No call site changes.
+- The pre-screen runs **before** any model. A critical hit ends the case with a
+  reviewed template; the drafting agents never run.
+- `decision_gate` runs **after** the agents and *decides*. Agents recommend.
+- The gate can only return `awaiting_approval`, `escalated` or
+  `escalated_urgent`. **Nothing may ever auto-send** —
+  `test_no_path_auto_sends` guards this.
 
-## Capabilities are declared, never assumed
+If you find yourself asking a model to enforce a rule, put the rule here and
+let the model draft prose around it.
 
-`supports_tools`, `supports_images`, `supports_temperature`, and inheriting
-`StreamingProvider` are how a provider says what it can do. Two rules follow:
+## Agents
 
-- A request asking for something unsupported raises `ProviderCapabilityError`.
-  Silently dropping it would leave the caller believing it got what it asked
-  for — the reason `temperature` is `None` by default and dropped for vendors
-  that reject sampling parameters.
-- `stream()` exists only on `StreamingProvider`. A `stream()` on the base that
-  raised "unsupported" would make `isinstance(client, StreamingLLMClient)`
-  pass for every provider, because runtime-checkable Protocols check that an
-  attribute exists, not what it does.
+- Each agent is a separately defined `LlmAgent` with its own instruction, tools
+  and output contract. Do not merge two agents into one prompt.
+- Every agent output goes through `OUTPUT_MODELS[...]` validation in
+  `runner.run_agent`. **Raw model text never reaches business logic.**
+- Tools take no identifier from the model. Bind the case id in a closure and
+  derive reservation/property from the case row. A model-supplied id is either
+  ignored or checked against the case — never trusted.
+- Every tool call writes `tool_call` and `tool_result` events, so the trace
+  shows the evidence a reply was grounded in.
+- Model selection lives only in `src/agents/model.py`. Do not branch on the
+  provider anywhere else: `MODEL_MODE` and `AGENT_MODEL` are the whole story
+  (fake / native Gemini / any LiteLLM model string).
 
-## Error contract — keep it
+## Temporal
 
-- Transient (rate limit, connection, 5xx) → **raise** `ProviderTransientError`.
-- Permanent for this call (rejection, bad JSON, refusal) → **return** it in
-  the result's `error` field.
-- Misconfiguration → **raise** `ProviderConfigurationError` at construction.
+- `workflows.py` must stay importable in the sandbox: no SQLAlchemy, no ADK.
+  Anything else goes through `workflow.unsafe.imports_passed_through()`.
+- Activities are thin wrappers over `services/pipeline.py`. Logic belongs in
+  the pipeline so the evals can run the same stages without Temporal.
+- Transient failures propagate (Temporal retries them).
+  `AgentOutputInvalidError` is non-retryable — do not catch it into a return
+  value.
+- Every stage persists its own result before the next one starts.
 
-Turning a transient error into a returned result silently disables retries;
-turning a permanent one into an exception makes a job fail on data it could
-have recorded and skipped.
+## Idempotency is enforced by constraints, not by checks
 
-## Environment and dependencies
+Three UNIQUE constraints, one per layer: `guest_messages.dedup_key`, the
+workflow id with `USE_EXISTING`, and
+`simulated_outbound_messages.guest_message_id`. An `IntegrityError` is a
+supported outcome to re-read from, not a bug to prevent with a lookup.
 
-- Development runs in the conda environment `AI`
-  (`conda env create -f environment.yml`). Conda owns the interpreter only.
-- Every Python dependency lives in `requirements.txt` (runtime) or
-  `requirements-dev.txt` (tests). The container image installs from the same
-  files, which is what stops the two from drifting — never add a package to
-  one and not the other.
-- There is no `pyproject.toml` and no packaging step. `src` is imported from
-  the repository root via `pytest.ini`'s `pythonpath = .`, and from `/app` in
-  the image. Do not add `pip install -e .` to any instructions.
-- Vendor SDKs stay commented out in `requirements.txt` except the one
-  `LLM_PROVIDER` names. That is deliberate: the factories import provider
-  modules lazily, so an uninstalled SDK for a vendor you do not run is never
-  imported.
+## Database
 
-## Configuration
+- Portable column types (`String`, `Text`, `DateTime`, `JSON`) so the whole
+  suite runs on in-memory SQLite. Reaching for `JSONB`/`ARRAY` means that test
+  needs a real Postgres.
+- Repositories return plain dicts, not ORM rows, and `flush()` rather than
+  `commit()` — the caller owns the transaction (`session_scope` in activities,
+  the request dependency in routes).
+- Every trace table carries `guest_message_id` so a case's full history is one
+  indexed query.
 
-One `.env`, at the repository root, read via `src/core/config.py`. Add a typed
-field to `Settings` and a documented line to `.env.example` — never call
-`os.environ` directly, and never add a second `.env` anywhere in the tree.
-{{#POSTGRES}}Alembic gets its URL from `Settings` too; do not put
-`sqlalchemy.url` in `alembic.ini`.{{/POSTGRES}}{{#FRONTEND}} Vite reads the same
-file via `envDir: '..'` and inlines only `VITE_`-prefixed values, so never
-prefix a secret with `VITE_`.{{/FRONTEND}}
+## One `.env`, at the repository root
 
-## Persistence
+Read via `Settings` (`Path(__file__).parents[2]`), so the working directory
+never matters. Compose interpolates from the same file; Vite reads it with
+`envDir: '..'` and exposes only `VITE_`-prefixed values. **Never add a second
+`.env`** — not in `frontend/`, not next to `alembic.ini`.
 
-- Controllers take a repository, never a `Session` and never a model class.
-- A repository returns domain objects (`Message`, dataclasses) rather than ORM
-  rows, so SQLAlchemy stays inside `stores/database/`.
-- `create`/`append` **flush**, they do not commit — the caller owns the
-  transaction boundary (`session_scope()` for tasks, the request dependency
-  for endpoints).
-- Keep column types portable unless a Postgres-only type is genuinely needed;
-  that is what lets the test suite run on in-memory SQLite.
-- Schema changes go through `alembic revision --autogenerate`. Read the
-  generated migration before committing it — autogenerate misses renames and
-  reads them as drop-plus-add.
-- Under Compose, the one-shot `migrate` service applies migrations and the
-  API and worker wait for it to exit successfully. Do not call
-  `Base.metadata.create_all()` at startup — that bypasses the migration
-  history and silently diverges from what Alembic thinks is applied.
+## Logging
 
-## Frontend
-
-- `src/api/client.ts` is the only module that calls `fetch`. Components import
-  functions and types from it.
-- Keep URLs relative. The dev server and nginx both proxy the API paths, so
-  same-origin is the default and CORS stays unnecessary.
-- Streaming uses `fetch` + a reader, not `EventSource` (which cannot POST).
-  Buffer across chunks — a frame can arrive split.
-
-## Structured output
-
-Pass a JSON schema on `LLMRequest.json_schema` instead of asking for JSON in
-the prompt. Keep schemas strict-mode compatible: `additionalProperties: false`
-on every object and all properties listed in `required`, so the same schema
-works across providers.
-
-## Agent loops
-
-Always bound them. `ChatController.run_with_tools` caps iterations and returns
-the transcript; an unbounded loop over a model that keeps requesting tools
-bills until something else breaks.
+Call `bind_case_id(case_id)` at the top of anything that works on a case. Every
+log line then carries `case=<id>`, which is how a case is followed across API,
+worker, agents and tools.
 
 ## Tests
 
-Use `src/testing/fakes.py`; no test may need an API key or a network call.
-Provider tests exercise the shared contract through a stub subclass rather
-than mocking a vendor SDK — mocks encode a vendor's current API shape and rot
-silently.
+- `make check` must stay keyless, networkless and serverless. If a change needs
+  a key to test, it needs a `FakeLlm` branch instead.
+- Agent evals assert **behaviour and structure**, never wording: status
+  reached, grounding present, forbidden claims absent, which agents ran.
+- New safety or business rule → a case in `tests/services/test_rules.py` first.

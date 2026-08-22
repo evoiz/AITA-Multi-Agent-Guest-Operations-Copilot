@@ -141,6 +141,12 @@
   gap: var(--space-5);
   align-items: start;
 }
+/* A `1fr` track's implicit minimum is the content's min-content size, so a
+ * wide unbreakable child (a long JSON line in the trace) would stretch the
+ * whole page. Zero it so inner scroll containers scroll instead. */
+.cases-grid > * {
+  min-inline-size: 0;
+}
 
 @media (max-width: 56rem) {
   .cases-grid {

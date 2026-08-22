@@ -287,6 +287,11 @@ textarea.input {
   gap: var(--space-5);
   align-items: start;
 }
+/* Same shrink permission as .cases-grid: without it the trace JSON's
+ * min-content width propagates up and overflows the viewport. */
+.detail-grid > * {
+  min-inline-size: 0;
+}
 @media (max-width: 72rem) {
   .detail-grid {
     grid-template-columns: 1fr;
@@ -315,6 +320,7 @@ textarea.input {
   padding-inline-start: var(--space-3);
   padding-block: var(--space-1);
   font-size: var(--text-md);
+  overflow-wrap: anywhere;
 }
 
 .facts {
@@ -343,6 +349,7 @@ textarea.input {
   padding: var(--space-3);
   font-size: var(--text-md);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* -------------------------------------------------------- journey rail

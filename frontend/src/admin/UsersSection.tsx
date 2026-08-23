@@ -75,7 +75,7 @@ export function UsersSection() {
 
       {users.data && users.data.length > 0 && (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table table--cards">
             <thead>
               <tr>
                 <th>{m.admin.userEmail}</th>
@@ -88,11 +88,13 @@ export function UsersSection() {
             <tbody>
               {users.data.map((u) => (
                 <tr key={u.id}>
-                  <td>
+                  <td data-label={m.admin.userEmail}>
                     <span className="code">{u.email}</span>
                   </td>
-                  <td>{u.display_name ? <bdi>{u.display_name}</bdi> : '—'}</td>
-                  <td>
+                  <td data-label={m.admin.userDisplayName}>
+                    {u.display_name ? <bdi>{u.display_name}</bdi> : '—'}
+                  </td>
+                  <td data-label={m.admin.userRole}>
                     <select
                       className="input"
                       style={{ inlineSize: 'auto' }}
@@ -109,7 +111,7 @@ export function UsersSection() {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td data-label={m.admin.active}>
                     <button
                       type="button"
                       className={`btn btn--sm ${u.is_active ? '' : 'btn--ghost'}`}
@@ -118,7 +120,7 @@ export function UsersSection() {
                       {u.is_active ? m.admin.active : m.admin.inactive}
                     </button>
                   </td>
-                  <td>
+                  <td className="cell-actions">
                     <div className="stack stack--tight">
                       <span className="muted">
                         {u.has_password ? m.admin.canSignIn : m.admin.noPassword}

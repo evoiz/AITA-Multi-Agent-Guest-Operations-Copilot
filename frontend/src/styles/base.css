@@ -11,6 +11,8 @@
 
 html {
   color-scheme: light dark;
+  /* iOS inflates text when a phone rotates to landscape; keep our sizes. */
+  -webkit-text-size-adjust: 100%;
 }
 
 body {

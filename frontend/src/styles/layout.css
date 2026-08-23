@@ -53,6 +53,16 @@
   translate: 50% 0;
 }
 
+/* Collapses the header's right-hand cluster on phones; see the media
+ * query at the foot of this file. */
+/* Compounded with `.btn`, which is declared in the later-loading
+ * components.css: at equal specificity that file would win the tie. */
+.btn.header-toggle {
+  display: none;
+  margin-inline-start: auto;
+  flex: none;
+}
+
 .header-meta {
   display: flex;
   align-items: center;
@@ -80,6 +90,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  flex-wrap: wrap;
   padding-inline: var(--space-5);
   background: var(--surface);
   border-block-end: 1px solid var(--border);
@@ -87,6 +98,8 @@
 
 .tab {
   border: none;
+  flex: none;
+  white-space: nowrap;
   background: none;
   padding-block: var(--space-3);
   padding-inline: var(--space-3);
@@ -148,6 +161,17 @@
   min-inline-size: 0;
 }
 
+/* Only rendered while the grid is stacked — see hooks/useMediaQuery.ts,
+ * whose `casesStack` query must match the breakpoint just below. */
+.detail-back {
+  align-self: flex-start;
+  margin-inline-start: calc(var(--space-3) * -1);
+}
+[dir='rtl'] .icon-back {
+  display: inline-block;
+  scale: -1 1;
+}
+
 @media (max-width: 56rem) {
   .cases-grid {
     grid-template-columns: 1fr;
@@ -158,6 +182,42 @@
   .shell-header,
   .tabs {
     padding-inline: var(--space-4);
+  }
+}
+
+/* ------------------------------------------------------------------ phone
+ * Must stay in step with `BREAKPOINT.phone` in hooks/useMediaQuery.ts. */
+@media (max-width: 48rem) {
+  .btn.header-toggle {
+    display: inline-flex;
+  }
+  /* The cluster leaves the header row and becomes a panel beneath it. */
+  .header-meta {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    margin-inline-start: 0;
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--border);
+  }
+  .header-meta.is-open {
+    display: flex;
+  }
+  .identity {
+    align-items: flex-start;
+  }
+  .header-meta .btn {
+    justify-content: flex-start;
+  }
+
+  /* The session note reads as a caption under the tabs rather than
+   * competing with them for the row. */
+  .tab-note {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+    padding-block-end: var(--space-2);
   }
 }
 
@@ -203,4 +263,22 @@
   display: flex;
   justify-content: center;
   margin-block-start: var(--space-2);
+}
+
+/* -------------------------------------------------- small phone */
+@media (max-width: 30rem) {
+  .shell-main {
+    padding: var(--space-3);
+  }
+  .shell-header,
+  .tabs,
+  .banner {
+    padding-inline: var(--space-3);
+  }
+  .login-wrap {
+    padding: var(--space-4);
+  }
+  .login-card {
+    padding: var(--space-5);
+  }
 }

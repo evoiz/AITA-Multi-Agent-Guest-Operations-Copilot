@@ -296,23 +296,6 @@ textarea.input {
   .detail-grid {
     grid-template-columns: 1fr;
   }
-  .journey {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-  }
-  .journey-step {
-    flex-direction: column;
-    inline-size: 6.5rem;
-    gap: var(--space-1);
-  }
-  .journey-step:not(:last-child)::before {
-    display: none;
-  }
-  .journey-body {
-    padding-block-end: 0;
-  }
 }
 
 .quote {
@@ -426,6 +409,42 @@ textarea.input {
 .journey-note {
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+/* Below the detail grid's breakpoint the rail sits above the case instead
+ * of beside it, so it lies down: a strip of steps you can swipe through.
+ * These rules must stay after the upright ones above — a media query adds
+ * no specificity, so source order is what decides. */
+@media (max-width: 72rem) {
+  .journey {
+    position: static;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: var(--space-3);
+    padding-block-end: var(--space-2);
+    scroll-snap-type: x proximity;
+  }
+  .journey-step {
+    flex-direction: column;
+    inline-size: 6.5rem;
+    flex: none;
+    gap: var(--space-1);
+    scroll-snap-align: start;
+  }
+  /* Same connector, turned through 90°: from this node across the gap to
+   * the next one, level with the node centres. */
+  .journey-step:not(:last-child)::before {
+    inset-inline-start: calc(0.85rem + 3px);
+    inset-inline-end: calc(var(--space-3) * -1 + 3px);
+    inset-block-start: calc(0.3rem + 0.85rem / 2 - 1px);
+    inset-block-end: auto;
+    inline-size: auto;
+    block-size: 2px;
+  }
+  .journey-body {
+    padding-block-end: 0;
+  }
 }
 
 /* ------------------------------------------------------------------ trace */
@@ -580,4 +599,107 @@ textarea.input {
 .lang-toggle button[aria-pressed='true'] {
   background: var(--accent);
   color: var(--accent-contrast);
+}
+
+
+/* ------------------------------------------------------------------ phone
+ * Must stay in step with `BREAKPOINT.phone` in hooks/useMediaQuery.ts.
+ * Placed last so these rules win over the base ones they override. */
+@media (max-width: 48rem) {
+  /* Safari zooms the page in whenever a focused field's text is under
+   * 16px. Everything else stays on the type scale; inputs do not. */
+  .input {
+    font-size: 1rem;
+  }
+
+  /* A table's columns cannot survive a 360px viewport, so each row
+   * becomes a card and each cell a label/value pair. `thead` stays in the
+   * accessibility tree — the labels below are decorative duplicates. */
+  .table--cards thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table--cards,
+  .table--cards tbody,
+  .table--cards tr,
+  .table--cards td {
+    display: block;
+  }
+  /* Cards manage their own gaps; the scroller has nothing left to scroll. */
+  .table-scroll:has(.table--cards) {
+    overflow-x: visible;
+  }
+  .table--cards tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2);
+    padding: var(--space-3);
+    margin-block-end: var(--space-2);
+  }
+  .table--cards tr:last-child {
+    margin-block-end: 0;
+  }
+  .table--cards td {
+    border-block-end: none;
+    padding-inline: 0;
+    padding-block: var(--space-1);
+  }
+  .table--cards td[data-label] {
+    display: grid;
+    /* minmax(0, …) rather than 1fr: the track's implicit minimum would
+     * otherwise be the min-content width of an unbreakable email or id,
+     * which pushes the card past a narrow viewport. */
+    grid-template-columns: minmax(5rem, 34%) minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: baseline;
+    /* Grid blockifies the cell's contents, so a <bdi> holding a Latin name
+     * becomes an item carrying its own LTR direction and would align its
+     * text left inside an RTL column. Placing the item itself at the track
+     * start keeps every value on one edge whatever it contains. Fields
+     * still fill the track — `.input` sets an explicit 100%. */
+    justify-items: start;
+  }
+  /* With the track free to shrink, long identifiers must break rather
+   * than spill out of the card. */
+  .table--cards td[data-label] > * {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+  .table--cards td[data-label]::before {
+    content: attr(data-label);
+    font-size: var(--text-xs);
+    color: var(--text-faint);
+  }
+  /* Action cells have no header of their own; they close the card. */
+  .table--cards .cell-actions {
+    padding-block-start: var(--space-3);
+  }
+}
+
+@media (max-width: 30rem) {
+  /* Two fields side by side leave neither enough room to read. */
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .card,
+  .inline-form {
+    padding: var(--space-3);
+  }
+}
+
+/* Fingers need more room than a cursor does; this is orthogonal to width,
+ * so it keys off the pointer rather than a breakpoint. */
+@media (pointer: coarse) {
+  .btn {
+    min-block-size: 2.75rem;
+  }
+  .btn--sm,
+  .tab,
+  .lang-toggle button,
+  .trace-head {
+    min-block-size: 2.25rem;
+  }
 }

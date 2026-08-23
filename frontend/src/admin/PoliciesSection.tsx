@@ -105,7 +105,7 @@ export function PoliciesSection() {
 
       {policies.data && policies.data.length > 0 && (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table table--cards">
             <thead>
               <tr>
                 <th>{m.admin.policyTopic}</th>
@@ -118,14 +118,16 @@ export function PoliciesSection() {
             <tbody>
               {policies.data.map((p) => (
                 <tr key={p.id}>
-                  <td>
+                  <td data-label={m.admin.policyTopic}>
                     <span className="code">{p.topic}</span>
                   </td>
-                  <td>
+                  <td data-label={m.admin.policyTitle}>
                     <bdi>{p.title}</bdi>
                   </td>
-                  <td>{p.content ? <bdi>{p.content}</bdi> : '—'}</td>
-                  <td>
+                  <td data-label={m.admin.policyContent}>
+                    {p.content ? <bdi>{p.content}</bdi> : '—'}
+                  </td>
+                  <td data-label={m.admin.policyNeedsManager}>
                     <button
                       type="button"
                       className={`btn btn--sm ${p.requires_manager_approval ? '' : 'btn--ghost'}`}
@@ -139,7 +141,7 @@ export function PoliciesSection() {
                         : m.admin.policyAuto}
                     </button>
                   </td>
-                  <td>
+                  <td className="cell-actions">
                     <button
                       type="button"
                       className="btn btn--sm btn--danger"

@@ -16,6 +16,7 @@ export const ar: Messages = {
     readOnlyNote:
       'صلاحيتك للقراءة فقط: يمكنك مراجعة كل حالة ونشاطها الكامل، أما القرارات فيتخذها المشغّلون.',
     selectCase: 'اختر حالة لعرض تفاصيلها ونشاطها.',
+    menu: 'القائمة',
   },
 
   health: {
@@ -39,6 +40,7 @@ export const ar: Messages = {
 
   cases: {
     queueTitle: 'الحالات',
+    backToList: 'رجوع إلى الحالات',
     filterLabel: 'تصفية حسب الحالة',
     filterAll: 'الكل',
     loading: 'جارٍ تحميل الحالات…',

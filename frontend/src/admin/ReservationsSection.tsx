@@ -75,7 +75,7 @@ export function ReservationsSection() {
 
       {reservations.data && reservations.data.length > 0 && (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table table--cards">
             <thead>
               <tr>
                 <th>{m.admin.guestName}</th>
@@ -89,16 +89,18 @@ export function ReservationsSection() {
             <tbody>
               {reservations.data.map((r) => (
                 <tr key={r.id}>
-                  <td>
+                  <td data-label={m.admin.guestName}>
                     <bdi>{r.guest_name}</bdi>
                   </td>
-                  <td>
+                  <td data-label={m.detail.property}>
                     <bdi>{r.property_name}</bdi>
                   </td>
-                  <td>{formatDate(r.check_in)}</td>
-                  <td>{formatDate(r.check_out)}</td>
-                  <td>{reservationStatusLabel(m, r.status)}</td>
-                  <td>
+                  <td data-label={m.admin.checkIn}>{formatDate(r.check_in)}</td>
+                  <td data-label={m.admin.checkOut}>{formatDate(r.check_out)}</td>
+                  <td data-label={m.admin.status}>
+                    {reservationStatusLabel(m, r.status)}
+                  </td>
+                  <td className="cell-actions">
                     {r.status !== 'cancelled' && (
                       <button
                         type="button"

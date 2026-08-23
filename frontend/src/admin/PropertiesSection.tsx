@@ -56,7 +56,7 @@ export function PropertiesSection() {
 
       {properties.data && properties.data.length > 0 && (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table table--cards">
             <thead>
               <tr>
                 <th>{m.admin.propertyName}</th>
@@ -68,14 +68,18 @@ export function PropertiesSection() {
             <tbody>
               {properties.data.map((p) => (
                 <tr key={p.id}>
-                  <td>
+                  <td data-label={m.admin.propertyName}>
                     <bdi>{p.name}</bdi>
                   </td>
-                  <td>{p.address ? <bdi>{p.address}</bdi> : '—'}</td>
-                  <td>
+                  <td data-label={m.admin.propertyAddress}>
+                    {p.address ? <bdi>{p.address}</bdi> : '—'}
+                  </td>
+                  <td data-label={m.admin.propertyTimezone}>
                     <span className="code">{p.timezone}</span>
                   </td>
-                  <td>{m.admin.policyCount(p.policy_count)}</td>
+                  <td data-label={m.admin.sectionPolicies}>
+                    {m.admin.policyCount(p.policy_count)}
+                  </td>
                 </tr>
               ))}
             </tbody>

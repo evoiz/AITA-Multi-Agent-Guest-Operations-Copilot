@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { health as fetchHealth, type Operator } from '../api/client'
 import { usePolling } from '../hooks/usePolling'
+import { BREAKPOINT, useMediaQuery } from '../hooks/useMediaQuery'
 import { useI18n, roleLabel } from '../i18n'
 import { HealthChips } from './HealthChips'
 import { LanguageSwitcher } from './LanguageSwitcher'
@@ -20,6 +21,15 @@ export function AppShell({
 }) {
   const { m, formatTime } = useI18n()
   const [tab, setTab] = useState<Tab>('cases')
+  // On a phone the header's right-hand cluster collapses behind a toggle;
+  // above the breakpoint it is always laid out inline and the flag is moot.
+  const isPhone = useMediaQuery(BREAKPOINT.phone)
+  const [menuOpen, setMenuOpen] = useState(false)
+  // Widening the window must not leave the panel latched open, or the
+  // desktop header would keep the `is-open` styling it has no rules for.
+  useEffect(() => {
+    if (!isPhone) setMenuOpen(false)
+  }, [isPhone])
 
   const healthFetcher = useCallback(() => fetchHealth(), [])
   const healthState = usePolling(healthFetcher, 15000)
@@ -37,7 +47,20 @@ export function AppShell({
           <span className="brand-mark" aria-hidden="true" />
           <span>{m.app.name}</span>
         </div>
-        <div className="header-meta">
+        <button
+          type="button"
+          className="btn btn--ghost header-toggle"
+          aria-expanded={menuOpen}
+          aria-controls="header-meta"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <span aria-hidden="true">☰</span>
+          {m.app.menu}
+        </button>
+        <div
+          id="header-meta"
+          className={`header-meta ${menuOpen ? 'is-open' : ''}`}
+        >
           <HealthChips
             health={healthState.data}
             unreachable={Boolean(healthState.error)}

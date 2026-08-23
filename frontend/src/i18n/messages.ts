@@ -19,6 +19,7 @@ export const en = {
     readOnlyNote:
       'You have read-only access: you can review every case and its full activity, but decisions are made by operators.',
     selectCase: 'Select a case to see its details and activity.',
+    menu: 'Menu',
   },
 
   health: {
@@ -42,6 +43,7 @@ export const en = {
 
   cases: {
     queueTitle: 'Cases',
+    backToList: 'Back to cases',
     filterLabel: 'Filter by status',
     filterAll: 'All',
     loading: 'Loading cases…',
